@@ -68,6 +68,14 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSuccess }) => {
     handleSubmit,
   } = useLoginForm(handleSuccess);
 
+  // The device labels come from the browser, so the session that is already
+  // open can be labelled exactly like this one (same browser, same machine).
+  // Saying "Chrome on Windows" twice reads like a bug, so the copy switches to
+  // describing the earlier SESSION in that case.
+  const sameDeviceLabel =
+    deviceConflict !== null &&
+    deviceConflict.activeDeviceLabel === deviceConflict.currentDeviceLabel;
+
   /* shared input style */
   const inputStyle: React.CSSProperties = {
     width: '100%',
@@ -137,14 +145,26 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSuccess }) => {
                 devices
               </span>
               <strong style={{ fontFamily: "'Manrope', sans-serif", fontSize: '0.9rem', color: C.title }}>
-                Already signed in on another device
+                {sameDeviceLabel ? 'Already signed in on this device' : 'Already signed in on another device'}
               </strong>
             </div>
             <p style={{ margin: 0, fontSize: '0.775rem', lineHeight: 1.55, color: C.muted }}>
-              This account is signed in on{' '}
-              <strong style={{ color: C.title }}>{deviceConflict.activeDeviceLabel}</strong>
-              {deviceConflict.activeDeviceSince ? ` (since ${new Date(deviceConflict.activeDeviceSince).toLocaleString()})` : ''}.
-              {' '}Nhaav allows one device at a time, so choose which device keeps the session.
+              {sameDeviceLabel ? (
+                <>
+                  This account already has an active session on this device
+                  {deviceConflict.activeDeviceSince
+                    ? ` (since ${new Date(deviceConflict.activeDeviceSince).toLocaleString()})`
+                    : ''}
+                  . Nhaav allows one active session at a time, so choose which session keeps the account.
+                </>
+              ) : (
+                <>
+                  This account is signed in on{' '}
+                  <strong style={{ color: C.title }}>{deviceConflict.activeDeviceLabel}</strong>
+                  {deviceConflict.activeDeviceSince ? ` (since ${new Date(deviceConflict.activeDeviceSince).toLocaleString()})` : ''}.
+                  {' '}Nhaav allows one device at a time, so choose which device keeps the session.
+                </>
+              )}
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
               <button
@@ -175,7 +195,9 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSuccess }) => {
                   {isLoading ? 'Switching…' : 'Stay in this device'}
                 </span>
                 <span style={{ fontSize: '0.72rem', fontWeight: 500, opacity: 0.9 }}>
-                  Signs {deviceConflict.activeDeviceLabel} out and uses {deviceConflict.currentDeviceLabel}.
+                  {sameDeviceLabel
+                    ? 'Ends that earlier session and signs you in here.'
+                    : `Signs ${deviceConflict.activeDeviceLabel} out and uses ${deviceConflict.currentDeviceLabel}.`}
                 </span>
               </button>
               <button
@@ -205,7 +227,9 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSuccess }) => {
                   Switch to another device
                 </span>
                 <span style={{ fontSize: '0.72rem', fontWeight: 500, color: C.muted }}>
-                  Keeps {deviceConflict.activeDeviceLabel} signed in — you will not be signed in here.
+                  {sameDeviceLabel
+                    ? 'Keeps that earlier session — you will not be signed in here.'
+                    : `Keeps ${deviceConflict.activeDeviceLabel} signed in — you will not be signed in here.`}
                 </span>
               </button>
             </div>

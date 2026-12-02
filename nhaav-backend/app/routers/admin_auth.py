@@ -67,9 +67,10 @@ def admin_login(
             db, "auth_admin_login_failed_email", identifier
         )
         # Same shape/message as a failed login so admin accounts are not enumerable.
+        # The console asks for a USERNAME, so the wording names that field.
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid admin credentials",
+            detail="Incorrect username or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -95,6 +96,13 @@ def admin_login(
             RateLimitService.check_auth_rate_limit(
                 db, "auth_admin_login_failed_email", identifier
             )
+            # The shared login path words its refusal for the app's EMAIL form;
+            # the console asks for a username, so answer in its terms.
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Incorrect username or password",
+                headers={"WWW-Authenticate": "Bearer"},
+            ) from exc
         raise
     db.refresh(existing)
     # Same httpOnly session cookie as the user app: the admin console performs

@@ -23,7 +23,7 @@ export const AdminLogin: React.FC = () => {
       navigate('/admin');
     } catch (err: any) {
       setErrorMessage(
-        err?.response?.data?.detail || err?.message || 'Invalid admin credentials.'
+        err?.response?.data?.detail || err?.message || 'Incorrect username or password.'
       );
     } finally {
       setIsLoading(false);
