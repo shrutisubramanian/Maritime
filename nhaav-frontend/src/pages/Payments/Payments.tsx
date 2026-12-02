@@ -263,6 +263,39 @@ export const Payments: React.FC = () => {
     }
   };
 
+  // PASSES ARE FOR CLIENTS. A supplier or service provider never buys access
+  // plans: their money buys marketplace showcase time per LISTING (₹1,000 for a
+  // month, ₹10,000 for a year), paid from the listing itself. The API refuses
+  // the purchase as well, so this screen only says where a vendor's payment
+  // belongs instead of offering plans that could never be activated.
+  if (role === 'supplier' || role === 'provider') {
+    return (
+      <div style={{ display: 'flex', minHeight: '100vh', background: C.bg }}>
+        <Sidebar activePath="/payments" />
+        <main style={{ flex: 1, padding: '2rem 2.5rem', maxWidth: 900, margin: '0 auto', width: '100%' }}>
+          <p style={{ fontSize: '0.6rem', color: C.muted, letterSpacing: '0.2em', textTransform: 'uppercase', fontWeight: 600, marginBottom: 4 }}>
+            Listing showcase
+          </p>
+          <h1 style={{ fontFamily: C.manrope, fontWeight: 700, fontSize: '1.8rem', color: C.text, margin: '0 0 0.5rem' }}>
+            Access passes are for clients
+          </h1>
+          <p style={{ fontSize: '0.85rem', color: C.muted, margin: '0 0 1.5rem', maxWidth: 720 }}>
+            A pass covers a 6-hour Nhaav session for a client account, so there is no access plan to buy here.
+            Suppliers and service providers pay per marketplace listing instead: ₹1,000 for one month of
+            visibility, ₹10,000 for twelve. Open the listing you want to publish and pay its showcase fee there.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate(role === 'supplier' ? '/supplier-dashboard' : '/provider-dashboard')}
+            style={{ padding: '12px 24px', borderRadius: 12, border: 'none', background: C.brand, color: '#fff', fontWeight: 700, fontSize: '0.85rem', cursor: 'pointer' }}
+          >
+            Go to my dashboard
+          </button>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div style={{ display: 'flex', minHeight: '100vh', background: C.bg }}>
       <Sidebar activePath="/payments" />

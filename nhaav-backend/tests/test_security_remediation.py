@@ -330,11 +330,21 @@ class TestM1DevProvisioning:
         with TestClient(app) as c:
             r = c.post(
                 "/access/dev-provision-pack",
-                params={"owner_email": PROVIDER_EMAIL,
+                params={"owner_email": CLIENT_EMAIL,
                         "token_count": settings.DEV_PROVISION_MAX_TOKENS},
             )
             assert r.status_code == 200, r.text
             assert r.json()["token_count"] == settings.DEV_PROVISION_MAX_TOKENS
+
+    def test_dev_provision_refuses_a_vendor_account(self):
+        """Even the dev route cannot hand a supplier or provider a pass pack."""
+        with TestClient(app) as c:
+            r = c.post(
+                "/access/dev-provision-pack",
+                params={"owner_email": PROVIDER_EMAIL, "token_count": 10},
+            )
+            assert r.status_code == 422, r.text
+            assert r.json()["detail"]["code"] == "passes_client_only"
 
     def test_subscription_provision_cap_equivalent(self):
         """The subscription dev route's cap matches the pack cap + plan sizes."""

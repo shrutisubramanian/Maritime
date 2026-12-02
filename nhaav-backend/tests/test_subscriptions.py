@@ -20,6 +20,7 @@ import uuid
 from datetime import datetime, timedelta
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import Integer, create_engine, event
 from sqlalchemy.orm import sessionmaker
@@ -172,17 +173,50 @@ class TestPlanCatalogue:
         assert isinstance(SubscriptionPlan.__table__.c.price_paise.type, Integer)
         db.close()
 
-    def test_both_plans_apply_to_every_paid_role(self):
-        """Clients, suppliers and providers buy the same two plans."""
+    def test_passes_are_client_only(self):
+        """A client buys the plans; a supplier, provider or admin never does.
+
+        Vendors buy marketplace showcase time per LISTING (₹1,000/month or
+        ₹10,000/year), so activating a plan for one is refused before a pack or
+        a single pass is written.
+        """
         db = TestingSessionLocal()
-        for role in (UserRole.client, UserRole.supplier, UserRole.provider):
+        client_owner = _user(db, "role_client@plans.com", role=UserRole.client)
+        subscription, pack = _subscribe(db, client_owner, MONTHLY_CODE)
+        assert subscription.status == SubscriptionStatus.ACTIVE
+        assert pack.token_count == 10
+        assert pack.owner_user_id == client_owner.id
+        db.refresh(client_owner)
+        assert client_owner.access_control_enabled is True
+
+        for role in (UserRole.supplier, UserRole.provider, UserRole.admin):
             owner = _user(db, f"role_{role.value}@plans.com", role=role)
-            subscription, pack = _subscribe(db, owner, MONTHLY_CODE)
-            assert subscription.status == SubscriptionStatus.ACTIVE
-            assert pack.token_count == 10
-            assert pack.owner_user_id == owner.id
+            pending = SubscriptionService.create_subscription(db, owner, MONTHLY_CODE)
+            with pytest.raises(HTTPException) as refused:
+                SubscriptionService.activate_subscription(db, pending, source="test")
+            assert refused.value.status_code == 422
+            assert refused.value.detail["code"] == "passes_client_only"
+            # The refusal must not leave the tentative activation behind.
+            db.rollback()
+            assert db.query(AccessPack).filter(AccessPack.owner_user_id == owner.id).count() == 0
+            assert db.query(AccessToken).filter(AccessToken.owner_user_id == owner.id).count() == 0
             db.refresh(owner)
-            assert owner.access_control_enabled is True
+            assert owner.access_control_enabled is False
+        db.close()
+
+    def test_provision_pack_refuses_vendors(self):
+        """The dev/admin issuance path cannot hand a vendor a pass pack either."""
+        db = TestingSessionLocal()
+        for role in (UserRole.supplier, UserRole.provider):
+            owner = _user(db, f"provision_{role.value}@plans.com", role=role)
+            with pytest.raises(HTTPException) as refused:
+                AccessTokenService.provision_pack(db, owner, token_count=10)
+            assert refused.value.status_code == 422
+            assert refused.value.detail["code"] == "passes_client_only"
+            db.rollback()
+            assert db.query(AccessPack).filter(AccessPack.owner_user_id == owner.id).count() == 0
+            db.refresh(owner)
+            assert owner.access_control_enabled is False
         db.close()
 
     def test_plans_endpoint_is_authenticated(self):

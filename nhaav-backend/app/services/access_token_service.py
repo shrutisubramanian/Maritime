@@ -57,6 +57,7 @@ from app.models.access_token import (
 )
 from app.models.subscription import SubscriptionStatus
 from app.models.user import User, UserRole
+from app.services.pass_entitlement import ensure_pass_holder
 from app.utils.timezone import as_utc
 from app.services.subscription_service import SubscriptionService
 
@@ -178,7 +179,11 @@ class AccessTokenService:
 
         Granting a pack switches the ACCOUNT's entitlement gate on. The owner's
         company (if any) is recorded as metadata only.
+
+        Passes are CLIENT-only: a supplier, service provider or admin is refused
+        here, so no caller (paid, admin or dev) can hand a vendor a pass.
         """
+        ensure_pass_holder(owner)
         organization = AccessTokenService._resolve_organization(db, owner)
         now = datetime.utcnow()
         if validity_months is not None:
@@ -226,6 +231,7 @@ class AccessTokenService:
         gate are all updated in one transaction. Unused passes keep whatever
         original window they already had.
         """
+        ensure_pass_holder(owner)
         organization = AccessTokenService._resolve_organization(db, owner)
         pack.owner_user_id = owner.id
         if pack.organization_id is None and organization is not None:

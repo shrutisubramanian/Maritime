@@ -60,6 +60,7 @@ from app.models.subscription import (
     SubscriptionStatus,
 )
 from app.models.user import User, UserRole
+from app.services.pass_entitlement import ensure_pass_holder
 from app.utils.timezone import as_utc
 
 # ---------------------------------------------------------------------------
@@ -280,6 +281,9 @@ class SubscriptionService:
         Every pass in the pack is stamped with its own plan unused-validity
         window starting now.
 
+        Passes are CLIENT-only: activation for any other role is refused, so a
+        vendor can never obtain a pack even from a plan row created elsewhere.
+
         Idempotent: processing the same activation twice returns the existing
         pack and creates no duplicate passes.
 
@@ -325,6 +329,7 @@ class SubscriptionService:
             else None
         )
         owner_user = db.query(User).filter(User.id == owner).first()
+        ensure_pass_holder(owner_user)
 
         pack = AccessPack(
             owner_user_id=owner,

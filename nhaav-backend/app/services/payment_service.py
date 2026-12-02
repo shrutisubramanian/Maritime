@@ -42,6 +42,7 @@ from app.models.payment_audit import PaymentAuditLog
 from app.models.subscription import Subscription, SubscriptionPlan, SubscriptionStatus
 from app.models.user import User, UserRole
 from app.services.notification_service import NotificationService
+from app.services.pass_entitlement import ensure_pass_holder
 from app.services.storage_service import (
     StorageError,
     delete_stored,
@@ -239,6 +240,12 @@ class PaymentService:
         request. `claimed_amount` exists only so a mismatched claim can be
         refused explicitly; it is never stored.
         """
+        # Passes are CLIENT-only. A supplier or service provider has no plan to
+        # buy here — their money buys marketplace showcase time per listing, which
+        # is verified in the Listing Fees queue — so their submission is refused
+        # before any payment, receipt or subscription row exists.
+        ensure_pass_holder(user)
+
         # The ACCOUNT is the owner. A company is optional business metadata only:
         # another account (even inside the same company) can never see or use
         # this payment or its passes.
@@ -537,6 +544,16 @@ class PaymentService:
         )
         if owner is not None:
             SubscriptionService.expire_due_subscriptions(db, owner, now)
+
+        # Approving a plan payment issues the purchased passes, so the owner must
+        # be a client. A legacy vendor payment already in the queue is refused
+        # here instead of silently minting a pass pack for a vendor.
+        if owner is None:
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT,
+                detail="This payment's subscription has no owning account and cannot be activated.",
+            )
+        ensure_pass_holder(owner)
 
         try:
             pack = SubscriptionService.activate_subscription(

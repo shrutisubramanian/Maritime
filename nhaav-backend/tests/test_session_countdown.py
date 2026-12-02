@@ -22,6 +22,7 @@ bypass" cases from the timer story, expressed against the real endpoints.
 from datetime import datetime, timedelta
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 import jwt
 from sqlalchemy import create_engine
@@ -308,10 +309,15 @@ class TestAdminBypass:
             "/auth/me", headers={"Authorization": f"Bearer {token}"}
         ).status_code == 200
 
-    def test_an_admin_holding_passes_still_holds_no_session(self):
+    def test_an_admin_never_holds_passes_and_never_holds_a_session(self):
+        """A pack cannot even be issued to an admin, so no session can follow."""
         db = TestingSessionLocal()
         admin = _user(db, "timer-admin2@c.com", role=UserRole.admin)
-        AccessTokenService.provision_pack(db, admin, token_count=5)
+        with pytest.raises(HTTPException) as refused:
+            AccessTokenService.provision_pack(db, admin, token_count=5)
+        assert refused.value.status_code == 422
+        assert refused.value.detail["code"] == "passes_client_only"
+        db.rollback()
         admin_email = admin.email
         db.close()
 

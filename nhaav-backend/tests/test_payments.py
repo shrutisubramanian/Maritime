@@ -329,6 +329,47 @@ class TestActivationFlows:
 
 
 # ---------------------------------------------------------------- rejection
+# -------------------------------------- passes are client-only, never vendor
+class TestPassesAreClientOnly:
+    def test_vendors_cannot_buy_access_passes(self):
+        """Suppliers and service providers buy showcase time per LISTING.
+
+        A vendor submitting a platform-fee transfer is refused before any
+        payment, receipt or subscription row exists, so an admin can never
+        approve a vendor into a pass pack.
+        """
+        client = TestClient(app)
+        for role in (UserRole.supplier, UserRole.provider):
+            db = TestingSessionLocal()
+            org = _org(db, f"Vendor {role.value} Co")
+            vendor = _user(db, f"{role.value}@pay.com", org, role=role)
+            vendor_id = vendor.id
+            headers = _headers(vendor)
+            db.close()
+
+            resp = _submit(client, headers, "MONTHLY", utr=f"UTR-VENDOR-{role.value.upper()}")
+            assert resp.status_code == 422, resp.text
+            assert resp.json()["detail"]["code"] == "passes_client_only"
+
+            db = TestingSessionLocal()
+            assert db.query(Payment).filter(Payment.owner_user_id == vendor_id).count() == 0
+            assert (
+                db.query(Subscription)
+                .filter(Subscription.owner_user_id == vendor_id)
+                .count()
+                == 0
+            )
+            assert (
+                db.query(AccessToken)
+                .filter(AccessToken.owner_user_id == vendor_id)
+                .count()
+                == 0
+            )
+            vendor = db.query(User).filter(User.id == vendor_id).one()
+            assert vendor.access_control_enabled is False
+            db.close()
+
+
 class TestRejection:
     def test_rejected_payment_creates_no_passes_and_shows_reason(self):
         db = TestingSessionLocal()
