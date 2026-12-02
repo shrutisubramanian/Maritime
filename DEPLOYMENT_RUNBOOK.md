@@ -18,13 +18,14 @@ Companion documents: [SECURITY_SIGNOFF_REPORT.md](SECURITY_SIGNOFF_REPORT.md) (w
 - [ ] F-1 UTR concurrency fix is merged/deployed.
 - [ ] No additional application-code changes after F-1.
 - [ ] Security sign-off report updated with F-1 resolution.
-- [ ] Focused battery: **186/186 passed**.
-- [ ] F-1 concurrency tests: **6/6 passed**.
-- [ ] TypeScript: **PASS**.
-- [ ] Vite build: **PASS**.
-- [ ] Alembic upgrade/down/up: **PASS**.
-- [ ] Alembic head confirmed: `a0b1c2d3e4f5`.
-- [ ] Git/deployment revision recorded.
+- [ ] Full backend suite: **906 passed, 0 failed, 0 skipped**
+      (`cd nhaav-backend && python -m pytest -q`).
+- [ ] F-1 concurrency tests and the access-pass index-predicate tests pass.
+- [ ] TypeScript: **PASS** (`npx tsc --noEmit`).
+- [ ] Vite build: **PASS** (`npm run build`).
+- [ ] Alembic upgrade/down/up: **PASS** on a scratch database.
+- [ ] Alembic head confirmed: `f1a2b3c4d5e6` (single head).
+- [ ] Git/deployment revision recorded (`git rev-parse HEAD`).
 
 **Gate:** ☐ PASS / ☐ FAIL
 
@@ -37,10 +38,15 @@ Before touching production data, verify the deployment environment.
 ### Required
 
 - [ ] `ENVIRONMENT=production`
-- [ ] Production database configured.
-- [ ] Production `JWT_SECRET` configured.
-- [ ] Production `ADMIN_JWT_SECRET` configured.
-- [ ] JWT secrets are distinct.
+- [ ] Production database configured (PostgreSQL, `sslmode=require`).
+- [ ] Production `JWT_SECRET` configured (32+ random characters). Admin tokens
+      are signed with this same secret and expire after
+      `ADMIN_JWT_EXPIRE_MINUTES`; there is no separate `ADMIN_JWT_SECRET`.
+- [ ] `STORAGE_BACKEND=s3` with `S3_BUCKET` / `S3_ACCESS_KEY_ID` /
+      `S3_SECRET_ACCESS_KEY` (+ `S3_ENDPOINT_URL` for Supabase/R2/MinIO) and a
+      **private** bucket. Production refuses the local filesystem.
+- [ ] `ops/env.production.example` used as the variable list;
+      `python ops/check_production_config.py` exits 0.
 - [ ] `CORS_ORIGINS` contains only intended production frontend origin(s).
 - [ ] No development provisioning override is enabled.
 - [ ] No test/demo payment configuration is enabled.
@@ -201,7 +207,9 @@ Before production traffic:
 
 - [ ] Database backup/snapshot completed.
 - [ ] Current Alembic revision recorded.
-- [ ] Migration `a0b1c2d3e4f5` applied.
+- [ ] Migration `f1a2b3c4d5e6` applied (repairs the `status = 'active'`
+      predicate on both partial unique access-pass indexes; it also consumes
+      duplicate ACTIVE rows, keeping the latest expiry).
 - [ ] `ux_payments_live_utr` exists.
 - [ ] Partial predicate confirmed:
 
