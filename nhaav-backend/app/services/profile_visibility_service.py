@@ -43,6 +43,13 @@ from app.models.service import Service
 from app.models.supply_listing import SupplyListing
 from app.models.user import User, UserRole
 from app.services.payment_service import PaymentService
+from app.services.storage_service import (
+    StorageError,
+    delete_stored,
+    exists_stored,
+    generate_storage_key,
+    get_storage_backend,
+)
 
 #: The complete plan table. Prices are INTEGER PAISE, pre-GST.
 PROFILE_VISIBILITY_PLANS: dict[str, dict] = {
@@ -418,12 +425,14 @@ class ProfileVisibilityService:
             receipt_filename=getattr(file, "filename", None),
         )
 
-        receipts_dir = settings.PAYMENT_RECEIPTS_DIR
-        os.makedirs(receipts_dir, exist_ok=True)
-        stored_name = f"profile-visibility-{uuid.uuid4().hex}.{extension}"
-        stored_path = os.path.join(receipts_dir, stored_name)
-        with open(stored_path, "wb") as handle:
-            handle.write(content)
+        stored_path = generate_storage_key("receipts", user.id, extension)
+        try:
+            get_storage_backend().save(stored_path, content)
+        except StorageError:
+            raise HTTPException(
+                status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="The receipt could not be stored. Please try again.",
+            )
         credit.receipt_path = stored_path
 
         record = ProfileVisibility(
@@ -440,7 +449,12 @@ class ProfileVisibilityService:
             utr=reference,
             payment_date=payment_date,
             receipt_path=stored_path,
-            receipt_filename=getattr(file, "filename", stored_name) or stored_name,
+            # Display name only: the stored key is a uuid, and this value is
+            # echoed back in the Content-Disposition of the download.
+            receipt_filename=(
+                PaymentService._safe_display_name(getattr(file, "filename", None))
+                or "receipt"
+            ),
             receipt_content_type=content_type,
             receipt_size_bytes=len(content),
             notes=notes,
@@ -456,8 +470,7 @@ class ProfileVisibilityService:
             # Two submissions of one reference raced: the partial unique index
             # (per table, or on the shared credit) let exactly one in.
             db.rollback()
-            if os.path.isfile(stored_path):
-                os.unlink(stored_path)
+            delete_stored(stored_path)
             raise HTTPException(
                 status_code=http_status.HTTP_409_CONFLICT,
                 detail=(
@@ -467,8 +480,7 @@ class ProfileVisibilityService:
             )
         except Exception:
             db.rollback()
-            if os.path.isfile(stored_path):
-                os.unlink(stored_path)
+            delete_stored(stored_path)
             raise
         db.refresh(record)
         return record
@@ -627,7 +639,7 @@ class ProfileVisibilityService:
         if user.role != UserRole.admin and record.owner_user_id != user.id:
             # 404 (not 403) so existence never leaks.
             raise HTTPException(status_code=404, detail="Receipt not found")
-        if not record.receipt_path or not os.path.isfile(record.receipt_path):
+        if not record.receipt_path or not exists_stored(record.receipt_path):
             raise HTTPException(status_code=404, detail="Receipt not found")
         return record
 

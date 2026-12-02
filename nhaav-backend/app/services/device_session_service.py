@@ -162,6 +162,23 @@ class DeviceSessionService:
 
     # ------------------------------------------------------------ enforcement
     @staticmethod
+    def request_device_matches(user: User, device_id: str | None) -> bool:
+        """Does this request come from the device that owns the session?
+
+        The non-throwing form of the rule, for callers that must degrade to an
+        anonymous request instead of failing it (optional authentication).
+
+        True for admins, for accounts with no binding, and for requests that
+        carry no device id at all (non-browser API clients keep working exactly
+        as before). Once a device IS bound, only that device matches — a
+        different device, or one that does not identify itself, does not.
+        """
+        bound = getattr(user, "active_device_id", None)
+        if bound is None or user.role == UserRole.admin:
+            return True
+        return _normalize(device_id, 128) == bound
+
+    @staticmethod
     def assert_request_device(user: User, device_id: str | None) -> None:
         """Refuse a request that does not come from the bound device.
 
@@ -171,10 +188,7 @@ class DeviceSessionService:
         or one that does not identify itself — is refused, because the session
         lives on that one device.
         """
-        bound = getattr(user, "active_device_id", None)
-        if bound is None or user.role == UserRole.admin:
-            return
-        if _normalize(device_id, 128) == bound:
+        if DeviceSessionService.request_device_matches(user, device_id):
             return
 
         raise HTTPException(

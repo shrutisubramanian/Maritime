@@ -216,6 +216,8 @@ class TestM2EnvironmentFailClosed:
         # A production boot also requires a deliverable email configuration (the
         # config.Settings fail-fast). This test is about the ENVIRONMENT flag, so
         # supply a valid, never-used SMTP configuration to satisfy that premise.
+        # A production boot also requires object storage, so supply one: this
+        # test is about the ENVIRONMENT flag, not the storage fail-fast.
         saved_email = {
             k: os.environ.get(k)
             for k in (
@@ -224,6 +226,10 @@ class TestM2EnvironmentFailClosed:
                 "EMAIL_HOST_USER",
                 "EMAIL_HOST_PASSWORD",
                 "EMAIL_FROM",
+                "STORAGE_BACKEND",
+                "S3_BUCKET",
+                "S3_ACCESS_KEY_ID",
+                "S3_SECRET_ACCESS_KEY",
             )
         }
         os.environ.update(
@@ -232,6 +238,10 @@ class TestM2EnvironmentFailClosed:
             EMAIL_HOST_USER="no-reply@example.com",
             EMAIL_HOST_PASSWORD="test-smtp-password",
             EMAIL_FROM="no-reply@example.com",
+            STORAGE_BACKEND="s3",
+            S3_BUCKET="nhaav-test",
+            S3_ACCESS_KEY_ID="test-key",
+            S3_SECRET_ACCESS_KEY="test-secret",
         )
         try:
             importlib.reload(config_module)
@@ -567,6 +577,11 @@ class TestM4NoStartupCreateAll:
                 EMAIL_HOST_USER="no-reply@example.com",
                 EMAIL_HOST_PASSWORD="test-smtp-password",
                 EMAIL_FROM="no-reply@example.com",
+                # ...and a storage backend (another production fail-fast).
+                STORAGE_BACKEND="s3",
+                S3_BUCKET="nhaav-test",
+                S3_ACCESS_KEY_ID="test-key",
+                S3_SECRET_ACCESS_KEY="test-secret",
             )
             code = (
                 "import app.main as m\n"
@@ -605,6 +620,10 @@ class TestM4NoStartupCreateAll:
                 EMAIL_HOST_USER="no-reply@example.com",
                 EMAIL_HOST_PASSWORD="test-smtp-password",
                 EMAIL_FROM="no-reply@example.com",
+                STORAGE_BACKEND="s3",
+                S3_BUCKET="nhaav-test",
+                S3_ACCESS_KEY_ID="test-key",
+                S3_SECRET_ACCESS_KEY="test-secret",
             )
             up = subprocess.run(
                 [sys.executable, "-m", "alembic", "upgrade", "head"],

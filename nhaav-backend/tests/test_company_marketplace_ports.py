@@ -295,8 +295,14 @@ class TestCompanyBrochure:
         )
 
     def test_only_pdf_under_the_limit_is_accepted(self, api, tmp_path, monkeypatch):
-        monkeypatch.setattr(settings, "PROFILE_BROCHURE_DIR", str(tmp_path))
+        # The brochure is stored through the storage backend (key
+        # brochures/<profile-id>.pdf) under UPLOAD_DIR for the local backend.
+        from app.services import storage_service
+
+        monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+        monkeypatch.setattr(settings, "STORAGE_BACKEND", "local")
         monkeypatch.setattr(settings, "PROFILE_BROCHURE_MAX_BYTES", 1024)
+        storage_service.reset_storage_backend_cache()
         db = TestingSessionLocal()
         vendor, profile = _provider(db, "Brochure Marine", head_office="Mumbai", paid=False)
 
@@ -320,10 +326,10 @@ class TestCompanyBrochure:
         assert profile.brochure_path and profile.brochure_path.endswith(".pdf")
         assert profile.brochure_size_bytes == len(PDF_MIN)
 
-        # Replacing keeps exactly one file on disk.
+        # Replacing keeps exactly one stored object for the company.
         second = self._upload(api, vendor, PDF_MIN, "brochure-v2.pdf")
         assert second.status_code == 200, second.text
-        assert len([p for p in tmp_path.iterdir() if p.is_file()]) == 1
+        assert len([p for p in tmp_path.rglob("*.pdf") if p.is_file()]) == 1
 
         removed = api.delete("/profiles/me/brochure", headers=_token(vendor))
         assert removed.status_code == 200

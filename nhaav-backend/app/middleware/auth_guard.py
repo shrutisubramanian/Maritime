@@ -164,11 +164,19 @@ def get_optional_user(
     request: Request,
     token: str | None = Depends(optional_oauth2_scheme),
     db: Session = Depends(get_db),
+    device_id: str | None = Header(None, alias="X-Device-Id"),
 ) -> User | None:
     """
     Best-effort authentication for endpoints that are public but behave
     differently for a logged-in owner/admin (e.g. viewing a non-approved listing).
     Returns None when no valid token is supplied instead of raising 401.
+
+    The ONE-DEVICE rule applies here too, but softly: a request from a device
+    that no longer owns the session is treated as ANONYMOUS (None), not refused.
+    The endpoint stays public — a displaced device simply loses the owner's/
+    admin's privileges instead of keeping them until the JWT expires. No-op for
+    admins, for accounts with no device binding, and for callers that send no
+    device id at all.
     """
     raw_token = _resolve_token(request, token)
     if not raw_token:
@@ -184,6 +192,8 @@ def get_optional_user(
     try:
         user = db.query(User).filter(User.id == user_id).first()
         if user is None or not _admin_session_is_live(db, user, payload):
+            return None
+        if not DeviceSessionService.request_device_matches(user, device_id):
             return None
         return user
     except Exception:

@@ -4,6 +4,7 @@ import { useLoginForm } from '../hooks/useLoginForm';
 import { useTheme } from '../context/ThemeContext';
 import { consumeSessionMessage } from '../services/sessionEvents';
 import { AuthResponse } from '../services/auth';
+import { hasAcceptedTerms, subscribeTermsConsent } from '../services/termsConsent';
 
 export interface LoginFormProps {
   readonly onSuccess?: () => void;
@@ -20,6 +21,12 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSuccess }) => {
     const message = consumeSessionMessage();
     if (message) setSessionNotice(message);
   }, []);
+
+  // Sign In cannot succeed until the Terms are accepted, so it must SAY so
+  // rather than sitting there looking enabled and doing nothing. Updates the
+  // moment the consent bar below is accepted (same tab or another one).
+  const [termsAccepted, setTermsAccepted] = useState<boolean>(hasAcceptedTerms);
+  useEffect(() => subscribeTermsConsent(() => setTermsAccepted(hasAcceptedTerms())), []);
   const handleSuccess = (result?: AuthResponse) => {
     if (onSuccess) return onSuccess();
     // Renewal-only login: a gated account with no usable pass whose subscription
@@ -283,9 +290,29 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSuccess }) => {
 
         {/* ── submit ── */}
         <div style={{ paddingTop: '1rem' }}>
+          {!termsAccepted && (
+            <p
+              role="status"
+              style={{
+                margin: '0 0 0.65rem',
+                fontSize: '0.78rem',
+                lineHeight: 1.5,
+                color: C.muted,
+              }}
+            >
+              Accept the{' '}
+              <Link
+                to="/terms"
+                style={{ color: C.cyan, fontWeight: 600, textDecoration: 'none' }}
+              >
+                Terms and Conditions
+              </Link>{' '}
+              in the bar below to enable sign-in.
+            </p>
+          )}
           <button
             type="submit"
-            disabled={isLoading || deviceConflict !== null}
+            disabled={isLoading || deviceConflict !== null || !termsAccepted}
             style={{
               width: '100%',
               padding: '1rem 0',
@@ -297,8 +324,8 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSuccess }) => {
               fontSize: '1rem',
               border: 'none',
               borderRadius: 8,
-              cursor: isLoading ? 'not-allowed' : 'pointer',
-              opacity: isLoading ? 0.6 : 1,
+              cursor: isLoading || !termsAccepted ? 'not-allowed' : 'pointer',
+              opacity: isLoading || !termsAccepted ? 0.6 : 1,
               boxShadow: '0 8px 20px var(--color-brand-tint-strong)',
               transition: 'filter 0.2s, transform 0.1s',
             }}

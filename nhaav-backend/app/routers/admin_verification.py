@@ -18,7 +18,12 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
+from app.services.storage_service import (
+    StorageError,
+    media_type_for,
+    read_stored,
+)
 from pydantic import BaseModel
 from sqlalchemy import false, func, or_
 from sqlalchemy.orm import Session, joinedload
@@ -1128,6 +1133,16 @@ def document_file(
     doc = db.query(Document).filter(Document.id == document_id).first()
     if doc is None or not doc.file_url:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
-    if not os.path.isfile(doc.file_url):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stored file not found")
-    return FileResponse(doc.file_url, filename=doc.name or os.path.basename(doc.file_url))
+    try:
+        payload = read_stored(doc.file_url)
+    except StorageError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Stored file not found"
+        )
+    extension = os.path.splitext(doc.file_url or doc.name or "")[1].lstrip(".")
+    filename = (doc.name or "document").replace('"', "")
+    return Response(
+        content=payload,
+        media_type=media_type_for(extension),
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

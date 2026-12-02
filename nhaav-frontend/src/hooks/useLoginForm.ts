@@ -90,6 +90,11 @@ export const formatAuthError = (err: any, fallback: string): string => {
 };
 import { useAuth } from './useAuth';
 import { AuthResponse } from '../services/auth';
+import { hasAcceptedTerms } from '../services/termsConsent';
+
+/** Shown when someone submits before accepting the Terms. */
+export const TERMS_REQUIRED_MESSAGE =
+    'Please accept the Terms and Conditions below before signing in.';
 
 export const useLoginForm = (onSuccess: (result?: AuthResponse) => void) => {
     const { login } = useAuth();
@@ -115,6 +120,12 @@ export const useLoginForm = (onSuccess: (result?: AuthResponse) => void) => {
         e.preventDefault();
         setDeviceConflict(null);
         setDeviceNotice("");
+        // Guard the implicit submits too (pressing Enter in a field), so the
+        // form can never look inert: say why it did not proceed.
+        if (!hasAcceptedTerms()) {
+            setErrorMessage(TERMS_REQUIRED_MESSAGE);
+            return;
+        }
         setIsLoading(true);
         setErrorMessage("");
 
@@ -142,6 +153,10 @@ export const useLoginForm = (onSuccess: (result?: AuthResponse) => void) => {
     const confirmDeviceSwitch = useCallback(async () => {
         setDeviceConflict(null);
         setDeviceNotice("");
+        if (!hasAcceptedTerms()) {
+            setErrorMessage(TERMS_REQUIRED_MESSAGE);
+            return;
+        }
         setIsLoading(true);
         setErrorMessage("");
         try {

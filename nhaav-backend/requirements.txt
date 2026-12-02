@@ -23,6 +23,11 @@ psycopg2-binary>=2.9.9
 python-docx>=1.1.0
 pytest>=7.4.0
 
+# Object storage for uploaded files (STORAGE_BACKEND=s3). Imported lazily, so
+# a local-only deployment does not need it at runtime, but the production
+# image does: every upload path stores through the S3 backend there.
+boto3>=1.34.0
+
 # OCR / document pipeline. These are imported when the app starts (ocr_service),
 # so a container without them fails to boot rather than degrading one feature.
 # PyMuPDF provides `fitz` (PDF text extraction); pdf2image converts scanned

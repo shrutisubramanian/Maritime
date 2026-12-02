@@ -15,6 +15,9 @@ Also pinned here:
     unchallenged
   * a client that sends no device id at all keeps the previous behaviour
   * admins are platform staff and are never device-locked
+  * optional authentication (public endpoints that enrich the response for a
+    signed-in caller) treats a displaced device as ANONYMOUS rather than
+    granting it the owner's privileges
 """
 import uuid
 
@@ -22,9 +25,12 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from starlette.requests import Request
 
 from app.main import app
 from app.database import Base, get_db
+from app.middleware.auth_guard import get_optional_user
+from app.models.support_ticket import SupportTicket
 from app.models.user import User, UserRole
 from app.services.access_token_service import AccessTokenService
 from app.utils.password import hash_password
@@ -210,6 +216,43 @@ def test_logout_releases_the_device_so_the_next_login_is_unchallenged():
     assert fresh["status"] == 200, fresh
 
 
+def test_a_displaced_device_cannot_mint_tokens_with_its_refresh_token():
+    """The one-device rule must hold on the REFRESH path too.
+
+    A JWT is refused on every request once the session moves, but its refresh
+    token lives outside that check. If the displaced device could exchange it,
+    it would keep minting fresh credentials — which then fail on protected
+    routes, but should never be issued at all.
+    """
+    email = _register("device_refresh@example.com")
+    laptop = _login(email, DEVICE_A)
+    assert laptop["status"] == 200, laptop
+    laptop_refresh = laptop["json"]["refresh_token"]
+    assert laptop_refresh, "the suite exposes tokens in the body (EXPOSE_SESSION_TOKENS)"
+
+    phone = _login(email, DEVICE_B, force=True)
+    assert phone["status"] == 200, phone
+
+    refused = client.post(
+        "/auth/refresh",
+        json={"refresh_token": laptop_refresh},
+        headers={"X-Device-Id": DEVICE_A["id"]},
+    )
+    assert refused.status_code == 401, refused.text
+    assert "another device" in refused.json()["detail"]
+
+    # The device that owns the session is untouched: its own refresh still works.
+    live = phone["json"]["refresh_token"]
+    assert (
+        client.post(
+            "/auth/refresh",
+            json={"refresh_token": live},
+            headers={"X-Device-Id": DEVICE_B["id"]},
+        ).status_code
+        == 200
+    )
+
+
 def test_client_without_a_device_id_keeps_working_and_binds_nothing():
     email = _register("device_anon@example.com")
 
@@ -255,3 +298,141 @@ def test_admin_accounts_are_never_device_locked():
         assert db.query(User).filter(User.id == admin_id).first().active_device_id is None
     finally:
         db.close()
+
+
+# ------------------------------------------------- optional authentication
+class _RecordingBackend:
+    """Accepts support notifications without opening an SMTP connection."""
+
+    def __init__(self):
+        self.sent = []
+
+    def send(self, to_email, subject, body):
+        self.sent.append({"to": to_email, "subject": subject, "body": body})
+        return True
+
+
+def _support_ticket_owner(token: str, device: dict | None) -> uuid.UUID | None:
+    """Who does OPTIONAL auth think we are when we raise a support ticket?
+
+    ``POST /support/tickets`` is public and simply records the reporter's
+    account when one is recognised, so the stored ``user_id`` is a direct
+    read-out of whatever ``get_optional_user`` returned — without needing an
+    endpoint that would 401.
+    """
+    resp = client.post(
+        "/support/tickets",
+        json={
+            "name": "Device Tester",
+            "email": "device.tester@example.com",
+            "subject": "Optional auth identity probe",
+            "message": "Which account does optional authentication resolve here?",
+            "category": "technical",
+        },
+        headers=_headers(token, device),
+    )
+    # A displaced device is treated as anonymous, NOT refused: the page is public.
+    assert resp.status_code == 201, resp.text
+    db = TestingSessionLocal()
+    try:
+        ticket = (
+            db.query(SupportTicket)
+            .filter(SupportTicket.ticket_number == resp.json()["ticket_number"])
+            .one()
+        )
+        return ticket.user_id
+    finally:
+        db.close()
+
+
+def _optional_user_via_guard(token: str, device_id: str) -> uuid.UUID | None:
+    """Ask the guard directly, for a caller that is not a browser endpoint."""
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "headers": [(b"authorization", f"Bearer {token}".encode())],
+        }
+    )
+    db = TestingSessionLocal()
+    try:
+        user = get_optional_user(request=request, token=token, db=db, device_id=device_id)
+        return user.id if user is not None else None
+    finally:
+        db.close()
+
+
+def test_optional_auth_treats_a_displaced_device_as_anonymous(monkeypatch):
+    """A displaced device loses the user context; it does not get a 401.
+
+    Optional authentication backs PUBLIC endpoints, so it cannot fail the
+    request. The one-device rule is expressed as privilege loss: the displaced
+    JWT still decodes, but ``get_optional_user`` returns ``None`` — the same
+    answer an anonymous visitor gets — while the device that owns the session
+    still resolves to the account. Accounts that never bound a device and
+    admins are unaffected.
+    """
+    monkeypatch.setattr(
+        "app.services.email_service.get_email_backend", lambda: _RecordingBackend()
+    )
+
+    email = _register("device_optional@example.com")
+    laptop = _login(email, DEVICE_A)
+    assert laptop["status"] == 200, laptop
+    laptop_token = laptop["json"]["access_token"]
+    account_id = _user(email).id
+
+    # The owning device: optional auth recognises the account.
+    assert _support_ticket_owner(laptop_token, DEVICE_A) == account_id
+
+    phone = _login(email, DEVICE_B, force=True)
+    assert phone["status"] == 200, phone
+    phone_token = phone["json"]["access_token"]
+
+    # The displaced device: same JWT, no user context, no error either.
+    assert _support_ticket_owner(laptop_token, DEVICE_A) is None
+
+    # The device that now owns the session is unaffected.
+    assert _support_ticket_owner(phone_token, DEVICE_B) == account_id
+
+    # No binding to begin with -> unchanged API-client behaviour.
+    unbound_email = _register("device_optional_unbound@example.com")
+    unbound_token = _token(unbound_email)
+    assert _support_ticket_owner(unbound_token, DEVICE_B) == _user(unbound_email).id
+
+
+def test_optional_auth_still_recognises_an_admin_from_any_device():
+    """Admins are platform staff: the device rule never applies to them."""
+    db = TestingSessionLocal()
+    try:
+        admin = User(
+            email="device_optional_admin@nhaavmaritime.com",
+            password_hash=hash_password("Admin@123"),
+            role=UserRole.admin,
+            full_name="Optional Auth Admin",
+            is_verified=True,
+        )
+        db.add(admin)
+        db.commit()
+        admin_id = admin.id
+    finally:
+        db.close()
+
+    login = client.post(
+        "/admin/auth/login",
+        json={
+            "email": "device_optional_admin@nhaavmaritime.com",
+            "password": "Admin@123",
+            "device_id": DEVICE_A["id"],
+            "device_label": DEVICE_A["label"],
+        },
+    )
+    assert login.status_code == 200, login.text
+    token = login.json().get("access_token")
+    if not token:
+        pytest.skip("admin login does not expose the token in this configuration")
+
+    # A different device, and no device at all, both still resolve the admin.
+    assert _optional_user_via_guard(token, DEVICE_B["id"]) == admin_id
+    assert _optional_user_via_guard(token, "") == admin_id

@@ -42,6 +42,13 @@ from app.models.payment_audit import PaymentAuditLog
 from app.models.subscription import Subscription, SubscriptionPlan, SubscriptionStatus
 from app.models.user import User, UserRole
 from app.services.notification_service import NotificationService
+from app.services.storage_service import (
+    StorageError,
+    delete_stored,
+    exists_stored,
+    generate_storage_key,
+    get_storage_backend,
+)
 from app.services.subscription_service import SubscriptionService, plan_pricing
 from app.utils.file_signatures import validate_upload_bytes
 
@@ -293,10 +300,9 @@ class PaymentService:
 
         extension, content_type, content = PaymentService._validate_receipt(file)
 
-        receipts_dir = settings.PAYMENT_RECEIPTS_DIR
-        os.makedirs(receipts_dir, exist_ok=True)
-        stored_name = f"{uuid.uuid4()}.{extension}"
-        stored_path = os.path.join(receipts_dir, stored_name)
+        # A server-generated key in object storage: receipts are private and
+        # must survive a redeploy, so they never live on the container disk.
+        stored_path = generate_storage_key("receipts", user.id, extension)
 
         display_name = PaymentService._safe_display_name(getattr(file, "filename", None))
         now = datetime.utcnow()
@@ -320,8 +326,13 @@ class PaymentService:
         )
 
         try:
-            with open(stored_path, "wb") as buffer:
-                buffer.write(content)
+            try:
+                get_storage_backend().save(stored_path, content)
+            except StorageError:
+                raise HTTPException(
+                    status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="The receipt could not be stored. Please try again.",
+                )
 
             # The subscription starts PENDING: submitting a payment must never
             # grant access. Activation happens only on VERIFIED. Created inside
@@ -381,8 +392,7 @@ class PaymentService:
             # sequential check returns — never leak an IntegrityError.
             db.rollback()
             try:
-                if os.path.exists(stored_path):
-                    os.remove(stored_path)
+                delete_stored(stored_path)
             except OSError:
                 pass
             raise HTTPException(
@@ -396,8 +406,7 @@ class PaymentService:
             db.rollback()
             # Never leave an orphaned receipt behind on a failed submission.
             try:
-                if os.path.exists(stored_path):
-                    os.remove(stored_path)
+                delete_stored(stored_path)
             except OSError:
                 pass
             raise
@@ -449,7 +458,7 @@ class PaymentService:
         file is never served from a public path.
         """
         payment = PaymentService.get_payment_for_user(db, user, payment_id)
-        if not payment.receipt_path or not os.path.isfile(payment.receipt_path):
+        if not payment.receipt_path or not exists_stored(payment.receipt_path):
             raise HTTPException(
                 status_code=http_status.HTTP_404_NOT_FOUND, detail="Receipt file is unavailable"
             )

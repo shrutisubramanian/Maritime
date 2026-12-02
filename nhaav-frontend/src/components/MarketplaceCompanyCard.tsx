@@ -11,6 +11,10 @@ import type { CompanyCard } from '../services/companies';
  *
  * Moonstone (#4C9DB0) is the border and the CTA; the text on Moonstone is dark
  * ink because white on Moonstone is only 3.11:1.
+ *
+ * `onOpen` is optional because company profiles are clients-only: for provider
+ * and supplier accounts the card stays a readable summary with an explicit
+ * "not available to provider accounts" state instead of a dead action.
  */
 const MANROPE = "'Manrope', sans-serif";
 const MOONSTONE = '#4C9DB0';
@@ -46,6 +50,7 @@ const CompanyCardView: React.FC<{ company: CompanyCard; onOpen?: () => void }> =
 }) => {
   const [hovered, setHovered] = useState(false);
   const [saved, setSaved] = useState(false);
+  const interactive = !!onOpen;
   const isSupplier = company.vendor_type === 'supplier';
   const verified = company.verification_status === 'verified';
   const port = company.head_office || company.ports[0] || company.country;
@@ -63,16 +68,17 @@ const CompanyCardView: React.FC<{ company: CompanyCard; onOpen?: () => void }> =
       onClick={onOpen}
       style={{
         background: CARD_BG,
-        border: `2px solid ${hovered ? MOONSTONE_DEEP : MOONSTONE}`,
+        border: `2px solid ${hovered && interactive ? MOONSTONE_DEEP : MOONSTONE}`,
         borderRadius: 18,
         display: 'flex',
         flexDirection: 'column',
-        cursor: onOpen ? 'pointer' : 'default',
+        cursor: interactive ? 'pointer' : 'default',
         transition: 'all 0.25s ease',
-        transform: hovered ? 'translateY(-3px)' : 'none',
-        boxShadow: hovered
-          ? '0 18px 38px rgba(13,59,102,0.16)'
-          : '0 6px 18px rgba(13,59,102,0.08)',
+        transform: hovered && interactive ? 'translateY(-3px)' : 'none',
+        boxShadow:
+          hovered && interactive
+            ? '0 18px 38px rgba(13,59,102,0.16)'
+            : '0 6px 18px rgba(13,59,102,0.08)',
         height: '100%',
         padding: '1.15rem 1.3rem 1.2rem',
         gap: '0.7rem',
@@ -210,6 +216,7 @@ const CompanyCardView: React.FC<{ company: CompanyCard; onOpen?: () => void }> =
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          flexWrap: 'wrap',
           gap: 10,
         }}
       >
@@ -257,7 +264,23 @@ const CompanyCardView: React.FC<{ company: CompanyCard; onOpen?: () => void }> =
             </span>
           </button>
         ) : (
-          <span style={{ fontSize: '0.72rem', color: INK, opacity: 0.7 }}>Client-only</span>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: '0.74rem',
+              fontWeight: 700,
+              color: INK,
+              opacity: 0.75,
+              textAlign: 'right',
+            }}
+          >
+            <span className="material-symbols-outlined" style={{ fontSize: '1rem' }}>
+              lock
+            </span>
+            Not available to provider accounts
+          </span>
         )}
       </div>
     </article>

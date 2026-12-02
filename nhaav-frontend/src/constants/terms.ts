@@ -1,13 +1,14 @@
 /**
- * Terms & Conditions copy.
+ * Legal Notice & Terms of Use.
  *
- * Two documents, because the obligations differ by side of the marketplace:
- * a client (buyer) agreeing to use the platform, and a supplier / service
- * provider publishing listings on it. The /terms page renders one at a time
- * behind a toggle; nothing else in the app should hard-code this text.
+ * One document for every visitor and account type: clients, suppliers and
+ * service providers all accept the same notice, because the obligations it
+ * describes (verification, external payments, procurement, liability) apply to
+ * the platform as a whole rather than to one side of the marketplace.
  *
- * Section titles carry no numbers — the page numbers them in order, so adding
- * or removing a clause never leaves the sequence out of step.
+ * Section titles carry no numbers — the /terms page numbers them in order, so
+ * adding or removing a clause never leaves the sequence out of step. Nothing
+ * else in the app should hard-code this text.
  */
 
 export interface TermsSection {
@@ -19,305 +20,221 @@ export interface TermsSection {
 }
 
 export interface TermsDocument {
-  id: 'client' | 'provider';
-  tab: string;
   title: string;
   updated: string;
+  /** Acceptance and variation clauses, shown before the numbered sections. */
+  intro?: string[];
   sections: TermsSection[];
 }
 
-export const TERMS_UPDATED = '29 October 2026';
+export const TERMS_UPDATED = '1 December 2026';
 
-export const CLIENT_TERMS: TermsDocument = {
-  id: 'client',
-  tab: 'Client',
-  title: 'Client Terms & Conditions',
+export const TERMS_DOCUMENT: TermsDocument = {
+  title: 'Legal Notice & Terms of Use',
   updated: TERMS_UPDATED,
+  intro: [
+    'By accessing, browsing, registering for, or using the Nhaav website, platform, marketplace, or any related services (collectively, the \u201cPlatform\u201d), you acknowledge that you have read, understood, and agree to be bound by these Legal Notice and Terms of Use (the \u201cTerms\u201d).',
+    'If you do not agree to these Terms, you should not access or use the Platform.',
+    'Nhaav may modify, update, or replace these Terms from time to time. Any revised version will be published on the Platform and will become effective upon posting, unless otherwise stated. Your continued use of the Platform after such changes constitutes your acceptance of the revised Terms.',
+  ],
   sections: [
     {
-      title: 'Introduction',
+      title: 'About Nhaav',
       paragraphs: [
-        'Welcome to Nhaav.',
-        'Nhaav is a business-to-business maritime platform that helps clients discover suppliers, find maritime service providers, and submit procurement-related enquiries.',
-        'These Client Terms & Conditions ("Terms") govern your use of Nhaav as a client or buyer. By registering for an account or using the platform\'s client features, you agree to these Terms.',
+        'Nhaav is a B2B maritime discovery, supplier and service-provider verification, and procurement-request platform.',
+        'The Platform is intended to help businesses, ship owners, operators, procurement teams, suppliers, service providers, and other maritime industry participants discover relevant business counterparties and submit or respond to procurement and service requests.',
+        'Nhaav is a discovery, verification, and procurement-request platform. Unless expressly stated otherwise, Nhaav does not itself act as the buyer, seller, supplier, service provider, agent, broker, or contracting party in transactions between Platform users.',
+        'Any commercial transaction, contract, purchase, service engagement, payment, delivery, performance, or other business arrangement between users is entered into directly between the relevant parties.',
       ],
     },
     {
-      title: 'Account Registration',
+      title: 'User Accounts and Information',
       paragraphs: [
-        'Clients must provide accurate, complete, and up-to-date information when creating and maintaining an account.',
-        'You agree to:',
+        'Certain Platform features require registration and an account.',
+        'You are responsible for providing information that is accurate, complete, and current and for keeping your account credentials secure. You must not impersonate another person or entity or provide misleading information about your identity, company, qualifications, services, capabilities, or business status.',
+        'Where applicable, Nhaav may request company information, registration details, identification documents, certificates, licences, payment records, or other supporting documentation for verification and onboarding purposes.',
+        'Submission of information or documents does not automatically constitute approval or verification. Nhaav may review, reject, request clarification regarding, or require additional information in connection with an account, company profile, document, payment verification, listing, or other Platform activity.',
+      ],
+    },
+    {
+      title: 'Company Profiles and Verification',
+      paragraphs: [
+        'Information displayed in public company profiles may include business and professional information submitted by users and approved or published through the Platform.',
+        'A verified, approved, or similar status indicates that Nhaav has completed the applicable verification process based on information or documentation made available to it at the relevant time. Such status does not constitute a guarantee, certification, endorsement, recommendation, or warranty of the user\u2019s financial standing, commercial reliability, technical capability, quality of work, solvency, performance, or future conduct.',
+        'Verification may expire, be suspended, withdrawn, or require renewal where applicable.',
+        'Users are responsible for ensuring that information submitted to Nhaav remains accurate and up to date.',
+      ],
+    },
+    {
+      title: 'Marketplace and Business Counterparties',
+      paragraphs: [
+        'The Platform may display information concerning suppliers, service providers, ship owners, operators, procurement opportunities, and other business participants.',
+        'Nhaav does not guarantee that any particular company, supplier, service provider, procurement request, quotation, product, service, capability, qualification, representation, or business opportunity is suitable, available, genuine, accurate, complete, or commercially viable.',
+        'Users are responsible for performing their own commercial, legal, technical, financial, sanctions, compliance, and other due diligence before entering into any business relationship or transaction.',
+        'Nhaav does not guarantee the performance, conduct, solvency, quality, delivery, pricing, legality, or contractual compliance of any Platform user or third party.',
+      ],
+    },
+    {
+      title: 'Procurement Requests and Quotations',
+      paragraphs: [
+        'Where the Platform permits users to submit procurement or service requests and receive quotations or responses, Nhaav provides the relevant digital functionality and discovery mechanism.',
+        'Submission or receipt of a request, quotation, response, or notification does not by itself create a contract between Nhaav and any user or between participating users.',
+        'Users are solely responsible for evaluating quotations, negotiating commercial terms, entering into contracts where applicable, and determining whether a counterparty is appropriate for their requirements.',
+        'Nhaav does not guarantee that a request will receive quotations, that a quotation will be accepted, or that a requested product or service will ultimately be supplied or performed.',
+      ],
+    },
+    {
+      title: 'Fees, External Payments and Payment Verification',
+      paragraphs: [
+        'Certain Nhaav services may require applicable fees, subscriptions, listing fees, profile-visibility fees, or other charges as displayed on the Platform.',
+        'Nhaav does not provide an online payment gateway or process card, UPI, or other online payments through the Platform unless expressly stated otherwise.',
+        'Where payment is required, the applicable payment is made separately and outside the Platform, using the bank-transfer or other payment instructions officially provided by Nhaav.',
+        'After making an external payment, the relevant user may be required to submit payment information and proof of payment through the Platform, which may include a transaction reference/UTR and a receipt, screenshot, or other supported document.',
+        'Submission of payment information or proof does not itself constitute payment verification or approval. Nhaav may review the submitted information and independently verify the payment before approving it.',
+        'Only after successful administrative verification may the applicable entitlement be activated, which may include account onboarding, verified status, subscription access, access passes, listing activation, profile visibility, or another service associated with the approved payment.',
+        'Nhaav may reject payment submissions where the information provided is incomplete, inconsistent, duplicated, invalid, fraudulent, altered, or cannot be independently verified.',
+        'Users are responsible for ensuring that they use the correct payment instructions provided through official Nhaav channels before making an external transfer.',
+        'Nhaav is not responsible for payments voluntarily made by a user to an incorrect or unauthorised bank account, including where the user fails to independently verify the payment instructions before transferring funds.',
+      ],
+    },
+    {
+      title: 'Platform Content',
+      paragraphs: [
+        'All information, text, graphics, logos, designs, software, documentation, photographs, videos, trademarks, interfaces, and other materials made available through the Platform (collectively, the \u201cContent\u201d) are provided for general informational and business-use purposes.',
+        'While Nhaav may make reasonable efforts to maintain accurate and useful Content, we do not warrant that the Content is always accurate, complete, current, reliable, suitable, or error-free.',
+        'Content submitted by users or third parties remains the responsibility of the person or entity that submitted it.',
+        'Nhaav may modify, remove, suspend, or restrict access to Content where it considers this necessary or appropriate.',
+      ],
+    },
+    {
+      title: 'Third-Party and External Links',
+      paragraphs: [
+        'The Platform may contain links, references, or integrations to websites, services, resources, or platforms operated by third parties.',
+        'Nhaav does not control and is not responsible for the availability, security, accuracy, content, policies, products, services, or practices of third-party websites or services.',
+        'Accessing third-party websites or services is at your own risk and may be subject to the third party\u2019s separate terms and privacy policies.',
+      ],
+    },
+    {
+      title: 'Disclaimer of Warranties',
+      paragraphs: [
+        'To the maximum extent permitted by applicable law, the Platform and its Content are provided on an \u201cas is\u201d and \u201cas available\u201d basis.',
+        'Nhaav makes no representation or warranty, express or implied, regarding:',
       ],
       points: [
-        'Provide genuine personal and business contact details.',
-        'Keep your login credentials confidential.',
-        'Use your account only for legitimate business purposes.',
-        'Update your information when material details change.',
-        'Notify Nhaav if you suspect unauthorized access to your account.',
+        'the accuracy, completeness, reliability, validity, or suitability of the Platform or its Content;',
+        'the availability, continuity, or uninterrupted operation of the Platform;',
+        'the suitability of the Platform for any particular business purpose;',
+        'the accuracy or reliability of information supplied by users or third parties;',
+        'the quality, legality, safety, availability, performance, or suitability of any product or service offered by a Platform user;',
+        'the outcome of any business relationship, procurement request, quotation, or transaction conducted as a result of using the Platform; or',
+        'the Platform or any linked third-party service being completely free from errors, interruptions, malware, viruses, or other harmful components.',
+      ],
+      afterPoints: ['You use the Platform and rely on its Content at your own risk.'],
+    },
+    {
+      title: 'Limitation of Liability',
+      paragraphs: [
+        'To the maximum extent permitted by applicable law, Nhaav and its owners, directors, officers, employees, representatives, contractors, and service providers shall not be liable for any direct, indirect, incidental, special, consequential, exemplary, or other loss or damage arising from or relating to:',
+      ],
+      points: [
+        'your access to or use of the Platform;',
+        'your inability to access or use the Platform;',
+        'reliance on Platform Content;',
+        'information supplied by another user or third party;',
+        'communications or interactions with other Platform users;',
+        'procurement requests, quotations, transactions, contracts, external payments, or business relationships between users;',
+        'loss of business, revenue, profits, opportunities, goodwill, data, or anticipated savings; or',
+        'unauthorised access, interruption, delay, error, omission, technical failure, or other event affecting the Platform,',
       ],
       afterPoints: [
-        'You must not impersonate another individual or business, misrepresent your authority, or use another person\'s account without permission.',
+        'except to the extent that such liability cannot lawfully be excluded or limited.',
+        'Nothing in these Terms is intended to exclude or limit any liability that cannot legally be excluded or limited under applicable law.',
       ],
     },
     {
-      title: 'Use of the Marketplace',
+      title: 'Acceptable Use and Misuse',
+      paragraphs: ['You must use the Platform only for lawful and legitimate business purposes.', 'You must not:'],
+      points: [
+        'misuse, interfere with, disrupt, damage, or attempt to gain unauthorised access to the Platform;',
+        'impersonate another person or entity;',
+        'submit false, fraudulent, misleading, or manipulated information or documentation;',
+        'upload malicious code, malware, or harmful material;',
+        'attempt to circumvent authentication, access controls, verification requirements, subscription restrictions, or other security measures;',
+        'scrape, harvest, copy, reproduce, redistribute, sell, or commercially exploit Platform data or Content without appropriate authorisation;',
+        'use information obtained through the Platform for unlawful purposes or to harass, defraud, deceive, or harm another party; or',
+        'use the Platform in a manner that violates applicable law or the rights of Nhaav or another person.',
+      ],
+      afterPoints: [
+        'Nhaav may suspend, restrict, or terminate access where it reasonably believes that a user has violated these Terms or otherwise poses a security, legal, compliance, or operational risk.',
+      ],
+    },
+    {
+      title: 'Intellectual Property and Copyright',
       paragraphs: [
-        'Nhaav enables clients to discover suppliers, maritime service providers, and their listed offerings.',
-        'Clients agree to use marketplace information responsibly and only for legitimate business purposes.',
-        'You must not:',
+        'Unless otherwise stated, the Platform and its original Content, including its software, design, branding, logos, text, graphics, layouts, and other materials, are owned by or licensed to Nhaav and are protected by applicable intellectual property and copyright laws.',
+        'You may access and use the Platform for its intended business purposes.',
+        'You may not reproduce, copy, modify, distribute, sell, publish, commercially exploit, reverse engineer, or otherwise use Nhaav\u2019s proprietary Content or intellectual property without prior written permission, except where such use is expressly permitted by applicable law.',
+        'Where Content or information is supplied by a third party, the relevant intellectual property rights remain with that third party.',
+      ],
+    },
+    {
+      title: 'Personal Data and Privacy',
+      paragraphs: [
+        'Nhaav may collect, process, store, and use personal and business information provided through the Platform, including information supplied when:',
       ],
       points: [
-        'Submit false, misleading, or fraudulent enquiries.',
-        'Use the platform to harass, threaten, or deceive other users.',
-        'Collect or use business contact information for spam or unauthorized marketing.',
-        'Attempt to access restricted information or another user\'s account.',
-        'Interfere with the platform\'s security or normal operation.',
+        'creating or managing an account;',
+        'creating or updating a company profile;',
+        'submitting verification or KYC-related information;',
+        'uploading supporting documents;',
+        'submitting or verifying payment information;',
+        'submitting procurement or service requests;',
+        'responding to requests or quotations;',
+        'contacting Nhaav or requesting support; or',
+        'otherwise using or interacting with the Platform.',
+      ],
+      afterPoints: [
+        'Such information may be used for account management, identity and company verification, onboarding, payment verification, security, fraud prevention, Platform operations, customer support, communications, compliance, and provision and improvement of Nhaav\u2019s services.',
+        'Where necessary for these purposes, information may be disclosed to authorised service providers, verification providers, technology providers, professional advisers, regulators, government authorities, or other parties where disclosure is permitted or required by applicable law.',
+        'Nhaav will handle personal information in accordance with its applicable privacy practices and policies and applicable data-protection laws.',
       ],
     },
     {
-      title: 'Enquiries and Procurement Requests',
+      title: 'Confidentiality of User-Submitted Information',
       paragraphs: [
-        'Clients are responsible for ensuring that the information provided in enquiries and procurement requests is accurate and sufficiently clear.',
-        'You should provide relevant specifications, quantities, delivery requirements, timelines, and other information necessary for a supplier or service provider to assess your request.',
-        'Submitting an enquiry through Nhaav does not guarantee a response, quotation, product availability, service availability, or successful transaction.',
-        'Clients are responsible for reviewing quotations, confirming commercial terms, and conducting appropriate due diligence before proceeding with a business arrangement.',
+        'Users should not submit information to the Platform that they are not authorised to disclose.',
+        'Where documents or information are submitted for verification, onboarding, procurement, or other Platform purposes, Nhaav may process and retain such information as reasonably necessary to provide the relevant service, maintain records, comply with legal obligations, prevent fraud, resolve disputes, and protect the Platform.',
+        'Users remain responsible for ensuring that they have the necessary rights and permissions to provide information or documents relating to their company, employees, customers, counterparties, or other individuals.',
       ],
     },
     {
-      title: 'Business Relationships',
+      title: 'Availability and Technical Interruptions',
       paragraphs: [
-        'Nhaav facilitates business discovery and connections between clients, suppliers, and service providers. Unless expressly agreed otherwise in a separate written agreement, Nhaav is not a party to transactions independently negotiated between users.',
-        'Clients are responsible for evaluating suppliers and service providers before entering into contracts or making business commitments.',
-        'Pricing, payment terms, delivery schedules, warranties, service scope, and other commercial obligations should be confirmed directly between the relevant parties.',
-        'Nhaav does not guarantee the accuracy of every user-submitted statement or the quality, suitability, or performance of a third party\'s products or services.',
-      ],
-    },
-    {
-      title: 'Business Information and Confidentiality',
-      paragraphs: [
-        'Clients must respect the confidentiality of information shared by suppliers and service providers.',
-        'You must not disclose, reproduce, or misuse confidential quotations, documents, commercial information, or proprietary materials without appropriate authorization.',
-        'You are responsible for ensuring that any documents or information you submit through Nhaav may lawfully be shared for the intended purpose.',
-      ],
-    },
-    {
-      title: 'Account Access and Subscription Plans',
-      paragraphs: [
-        'Access to certain Nhaav features may be subject to an applicable subscription plan and account access-pass rules.',
-        'Where a plan applies, the relevant pricing, pass validity, session duration, and account-specific restrictions will be displayed or communicated as applicable.',
-        'Access passes are associated with the account to which they are issued and cannot be transferred between separate accounts unless Nhaav expressly permits otherwise.',
-        'Clients must not circumvent access restrictions, misuse sessions, or attempt to obtain paid features without authorization.',
-      ],
-    },
-    {
-      title: 'Privacy and Data Protection',
-      paragraphs: [
-        'Nhaav processes account information, business details, enquiries, and technical information in accordance with its Privacy Policy and applicable law.',
-        'Clients should not submit unnecessary personal, confidential, or sensitive information through the platform.',
-        'Please consult Nhaav\'s Privacy Policy for further information about how information is collected, used, stored, and protected.',
-      ],
-    },
-    {
-      title: 'Intellectual Property',
-      paragraphs: [
-        'Nhaav retains its rights in the platform, branding, software, design, and original platform content, except where otherwise stated.',
-        'Clients retain responsibility for materials they submit and must ensure they have the necessary rights and permissions to share them.',
-        'You may not copy, reproduce, or commercially exploit Nhaav\'s protected content or platform components without authorization.',
+        'Nhaav may modify, suspend, restrict, or discontinue any part of the Platform, temporarily or permanently, for maintenance, security, operational, technical, legal, or business reasons.',
+        'Nhaav does not guarantee uninterrupted or error-free availability of the Platform.',
       ],
     },
     {
       title: 'Suspension and Termination',
       paragraphs: [
-        'Nhaav may restrict or suspend an account where reasonably necessary to address suspected fraud, unauthorized access, violations of these Terms, security risks, or legal obligations.',
-        'Where appropriate and legally permissible, Nhaav may provide notice and an opportunity to resolve the issue.',
-        'Clients may stop using the platform or request account closure through the available support process. Applicable payment, record-retention, and legal obligations may continue after account closure.',
+        'Nhaav may suspend or terminate an account or restrict access to the Platform where there is a breach of these Terms, suspected fraud or misuse, security concerns, inaccurate or misleading information, failure to satisfy applicable verification requirements, non-payment of applicable fees, or other legitimate operational or legal reasons.',
+        'Termination or suspension does not affect rights or obligations that accrued before termination.',
       ],
     },
     {
-      title: 'Disclaimer and Limitation of Liability',
+      title: 'Governing Law',
       paragraphs: [
-        'Nhaav provides a platform for business discovery and procurement-related connections. It does not guarantee that an enquiry will result in a quotation, contract, sale, or successful business relationship.',
-        'To the extent permitted by applicable law, Nhaav is not responsible for independent commercial agreements, representations, or performance obligations between clients and third parties.',
-        'Nothing in these Terms excludes liability that cannot legally be excluded under applicable law.',
+        'These Terms shall be governed by and interpreted in accordance with the laws applicable to Nhaav and its operating entity, subject to any mandatory rights or protections available to users under applicable law.',
+        'Any dispute arising from or relating to these Terms or the use of the Platform shall be subject to the jurisdiction of the courts or dispute-resolution mechanisms applicable to the relevant Nhaav operating entity.',
       ],
     },
     {
-      title: 'Changes to These Terms',
+      title: 'Contact',
       paragraphs: [
-        'Nhaav may update these Terms to reflect changes in the platform, business operations, or applicable law.',
-        'Updated Terms will be published with a revised date. Where legally required, Nhaav will provide notice or obtain renewed acceptance.',
-      ],
-    },
-    {
-      title: 'Contact Us',
-      paragraphs: [
-        'For questions or concerns about these Terms, please contact Nhaav through the official support details published on our website.',
-      ],
-    },
-  ],
-};
-
-export const PROVIDER_TERMS: TermsDocument = {
-  id: 'provider',
-  tab: 'Supplier & Service Provider',
-  title: 'Supplier & Service Provider Terms & Conditions',
-  updated: TERMS_UPDATED,
-  sections: [
-    {
-      title: 'Introduction',
-      paragraphs: [
-        'Welcome to Nhaav.',
-        'Nhaav is a business-to-business maritime platform that helps suppliers and service providers present their businesses, showcase their offerings, and connect with potential clients.',
-        'These Terms & Conditions ("Terms") govern your use of Nhaav as a supplier or service provider. By registering, submitting a business profile, publishing a listing, or using the platform\'s provider features, you agree to these Terms.',
-      ],
-    },
-    {
-      title: 'Account Registration and Business Information',
-      paragraphs: [
-        'Suppliers and service providers must provide accurate, complete, and current information about themselves and their businesses.',
-        'You agree to:',
-      ],
-      points: [
-        'Provide genuine business and contact details.',
-        'Ensure that you are authorized to represent the business associated with your account.',
-        'Keep your business profile and contact information up to date.',
-        'Provide accurate descriptions of your products, services, capabilities, and operating areas.',
-        'Notify Nhaav of material changes to your business information.',
+        'Questions regarding these Terms, privacy, verification, payments, or Platform use may be directed to Nhaav through the official contact channels provided on the Platform.',
       ],
       afterPoints: [
-        'You must not impersonate another business, misrepresent your qualifications, or provide false registration or identification details.',
-      ],
-    },
-    {
-      title: 'Business Verification',
-      paragraphs: [
-        'Nhaav may request documents or additional information to review your business profile and verify submitted details.',
-        'You agree to provide genuine, valid, and authorized documents when requested. You must not submit forged, altered, misleading, or unauthorized materials.',
-        'Nhaav may approve, reject, suspend, or request further information about a profile based on its verification process and applicable platform requirements.',
-        'Verification indicates only that the checks specified by Nhaav have been completed. It does not guarantee your business\'s financial condition, service quality, regulatory compliance, or future performance.',
-        'You must notify Nhaav if information relevant to your verification becomes inaccurate or materially changes.',
-      ],
-    },
-    {
-      title: 'Marketplace Listings',
-      paragraphs: [
-        'Suppliers and service providers may submit eligible offerings for display on the Nhaav marketplace.',
-        'You are responsible for ensuring that every listing:',
-      ],
-      points: [
-        'Accurately describes your products or services.',
-        'Contains current and relevant business information.',
-        'Does not make false, deceptive, or unsupported claims.',
-        'Complies with applicable laws and regulations.',
-        'Does not infringe intellectual property, confidentiality, or other legal rights.',
-        'Does not include prohibited, unlawful, or misleading content.',
-      ],
-      afterPoints: [
-        'Nhaav may review, approve, reject, suspend, or remove listings that do not meet its requirements.',
-        'Submitting a listing does not guarantee publication, visibility in a particular position, customer enquiries, sales, or business contracts.',
-      ],
-    },
-    {
-      title: 'Listing Duration and Applicable Fees',
-      paragraphs: [
-        'Marketplace listings may be subject to a listing fee and an applicable publication period, as communicated by Nhaav when you submit a listing.',
-        'The standard listing arrangements are ₹1,000 per listing for one month of marketplace visibility, or ₹10,000 per listing for one year, subject to payment verification and any required listing approval.',
-        'The listing period begins when the listing is activated. Expired listings may be removed from the active marketplace and may require renewal or a new submission to be displayed again.',
-        'Marketplace listing charges are separate from any applicable platform access subscription. Payment does not guarantee business leads, enquiries, sales, or contracts.',
-      ],
-    },
-    {
-      title: 'Professional Conduct',
-      paragraphs: [
-        'Suppliers and service providers are expected to communicate professionally and deal honestly with clients and other platform users.',
-        'You agree to:',
-      ],
-      points: [
-        'Respond to enquiries in a timely and professional manner where reasonably possible.',
-        'Provide accurate quotations and descriptions of your capabilities.',
-        'Communicate material changes to pricing, availability, delivery schedules, or service scope.',
-        'Avoid misleading claims about certifications, experience, capacity, or business relationships.',
-        'Respect the confidentiality of client enquiries and information.',
-        'Comply with applicable laws and relevant contractual obligations.',
-      ],
-      afterPoints: [
-        'You must not use Nhaav to engage in fraud, harassment, spam, unlawful discrimination, deceptive practices, or other prohibited conduct.',
-      ],
-    },
-    {
-      title: 'Enquiries and Commercial Transactions',
-      paragraphs: [
-        'Nhaav provides a platform for business discovery and facilitates connections between potential clients and providers.',
-        'You are responsible for reviewing each enquiry, deciding whether it suits your business, and ensuring that any quotation or proposal you provide is accurate.',
-        'Unless expressly agreed otherwise in a separate written agreement, Nhaav is not a party to contracts negotiated between suppliers, service providers, and clients.',
-        'You are responsible for confirming the terms of any transaction, including pricing, scope of work, delivery, timelines, warranties, payment arrangements, and applicable legal requirements.',
-        'Nhaav does not guarantee that a listing will generate enquiries or that an enquiry will result in a commercial agreement.',
-      ],
-    },
-    {
-      title: 'Confidentiality and Client Information',
-      paragraphs: [
-        'Information received through client enquiries may contain confidential business information, specifications, quotations, or operational details.',
-        'You agree to use such information only for legitimate business evaluation and communication relating to the relevant enquiry.',
-        'You must not disclose, sell, misuse, or distribute confidential client information without appropriate authorization or a lawful basis.',
-        'You must not use contact details obtained through Nhaav for unrelated spam, unsolicited bulk marketing, or other unauthorized purposes.',
-      ],
-    },
-    {
-      title: 'Intellectual Property and Listing Content',
-      paragraphs: [
-        'You retain responsibility for the content and materials you submit, including descriptions, photographs, logos, certificates, and other business documents.',
-        'You must have the necessary rights and permissions to submit and display these materials.',
-        'By submitting listing content, you authorize Nhaav to host, reproduce, and display it as reasonably necessary to operate the platform, review your submission, and present your approved listing during its publication period.',
-        'Nhaav retains its rights in its own platform, branding, software, design, and original content.',
-      ],
-    },
-    {
-      title: 'Account Security',
-      paragraphs: [
-        'You are responsible for protecting your account credentials and notifying Nhaav of suspected unauthorized access.',
-        'You must not share access passes between separate accounts, bypass platform restrictions, manipulate verification processes, or attempt to access another user\'s account or restricted administrative functionality.',
-        'Nhaav may restrict access where reasonably necessary to protect the platform, users, or business information.',
-      ],
-    },
-    {
-      title: 'Privacy and Data Protection',
-      paragraphs: [
-        'Nhaav may process business profile details, contact information, verification documents, listing content, enquiries, and relevant account records to operate and secure the platform.',
-        'You must ensure that you are authorized to submit any personal or business information you provide.',
-        'Information submitted for private verification must not be placed in public listing fields unless it is specifically intended and authorized for publication.',
-        'Please refer to Nhaav\'s Privacy Policy for further details about data handling and applicable user rights.',
-      ],
-    },
-    {
-      title: 'Suspension, Removal, and Termination',
-      paragraphs: [
-        'Nhaav may suspend or remove a listing, restrict an account, or request additional information where reasonably necessary to address inaccurate information, suspected fraud, policy violations, security risks, legal requirements, or concerns regarding the integrity of the marketplace.',
-        'Where appropriate and legally permissible, Nhaav may provide notice and an opportunity to resolve the issue.',
-        'You may stop using Nhaav or request account closure through the available support process. Account closure does not automatically remove legal or contractual obligations arising before closure.',
-        'The treatment of active listings and any related payments following suspension or termination will be governed by applicable platform policies and law.',
-      ],
-    },
-    {
-      title: 'Disclaimer and Limitation of Liability',
-      paragraphs: [
-        'Nhaav facilitates business discovery and does not guarantee the accuracy of every user-submitted claim, the suitability of a supplier or service provider, or the outcome of any commercial interaction.',
-        'Suppliers and service providers remain responsible for their own representations, products, services, contracts, and legal obligations.',
-        'To the extent permitted by applicable law, Nhaav is not responsible for independent agreements or performance obligations between users.',
-        'Nothing in these Terms excludes liability that cannot legally be excluded under applicable law.',
-      ],
-    },
-    {
-      title: 'Changes to These Terms',
-      paragraphs: [
-        'Nhaav may update these Terms to reflect changes in its platform, marketplace policies, or applicable law.',
-        'Updated Terms will be published with a revised date. Where legally required, Nhaav will provide notice or obtain renewed acceptance.',
-      ],
-    },
-    {
-      title: 'Contact Us',
-      paragraphs: [
-        'For questions regarding your account, business profile, verification, or marketplace listing, contact Nhaav through the official support details published on our website.',
+        'By continuing to access or use Nhaav, you acknowledge that you have read and agreed to these Terms.',
       ],
     },
   ],

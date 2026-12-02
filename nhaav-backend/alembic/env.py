@@ -10,9 +10,13 @@ from alembic import context
 config = context.config
 
 # Interpret the config file for Python logging.
-# This line sets up loggers basically.
+#
+# ``disable_existing_loggers=False``: `fileConfig` otherwise switches OFF every
+# logger alembic.ini does not name, and the app's loggers are created at import
+# time — so one migration run would silence them for the rest of the process
+# (and made the suite's "did this log?" assertions depend on test order).
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 import os
 import sys

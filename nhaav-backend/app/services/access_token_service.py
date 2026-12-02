@@ -477,6 +477,15 @@ class AccessTokenService:
         duration = timedelta(hours=SESSION_DURATION_HOURS)
         last_error: Exception | None = None
         for _ in range(3):  # CAS retry: concurrent logins never share a pass
+            # A concurrent login for THIS account may have committed its pass
+            # while we were losing the race. Now that the transaction is fresh,
+            # reuse that session instead of reporting "no passes left" — sharing
+            # the session is the correct outcome, not a second pass.
+            reused_now = AccessTokenService._reuse_active_pass(
+                db, user, datetime.utcnow()
+            )
+            if reused_now is not None:
+                return reused_now
             candidates = db.scalars(
                 select(AccessToken.id)
                 .where(
@@ -497,6 +506,24 @@ class AccessTokenService:
                     status_code=http_status.HTTP_403_FORBIDDEN, detail=_NO_TOKENS_MESSAGE
                 )
 
+            # SECOND GUARD, evaluated inside the claim itself: never create an
+            # ACTIVE row while this account already holds one. The partial
+            # unique indexes enforce this in the schema, but they only bite if
+            # the predicate matches the stored enum NAME ('active'); an older
+            # database that still carries the mismatched 'ACTIVE' predicate has
+            # no such safety net. Because the sub-select runs as part of the
+            # UPDATE, SQLite's writers serialise around it: the loser matches no
+            # row, retries, and reuses the winner's pass instead of burning a
+            # second one.
+            already_active = (
+                select(AccessToken.id)
+                .where(
+                    AccessToken.owner_user_id == user.id,
+                    AccessToken.status == AccessTokenStatus.active,
+                )
+                .exists()
+            )
+
             # Claim one SPECIFIC candidate row via compare-and-swap. Only the
             # transaction whose UPDATE commits while the row is still AVAILABLE
             # wins (rowcount == 1); every loser re-runs its WHERE against the
@@ -508,6 +535,7 @@ class AccessTokenService:
                         .where(
                             AccessToken.id == candidate_id,
                             AccessToken.status == AccessTokenStatus.available,
+                            ~already_active,
                         )
                         .values(
                             status=AccessTokenStatus.active,

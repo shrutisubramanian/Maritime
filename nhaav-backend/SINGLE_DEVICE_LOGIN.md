@@ -35,6 +35,7 @@ device is challenged, and only the human can decide to take the session over.
 | From when does the rule apply? | From the account's first login, for every non-admin role — including locked (pre-approval / pre-subscription) accounts. |
 | Are admins device-locked? | No. Admins are platform staff (same exemption as the marketplace gate). |
 | What about a client that sends no device id (curl, scripts)? | Unchanged behaviour: nothing is bound and nothing is challenged. |
+| What does a displaced device get on a *public* endpoint that enriches its response for a signed-in caller? | The request still succeeds, but it is handled as **anonymous** — no owner/admin privileges, no 401. |
 
 ## Where it lives
 
@@ -67,4 +68,6 @@ That suite pins: the first login binds, the same device is never challenged, a
 second device gets 409 `device_conflict`, confirming moves the session and the
 displaced device is 401 afterwards, the pass and its countdown are untouched,
 logout releases the device, device-less clients are unaffected, and admins are
-exempt.
+exempt. It also pins optional authentication: a displaced device is treated as
+an anonymous visitor on public endpoints (never refused), while the device that
+owns the session, accounts with no binding and admins still resolve to the user.

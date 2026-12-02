@@ -13,6 +13,13 @@ import logging
 from app.models.document import Document, DocumentType
 from app.models.user import User
 from app.schemas import document
+from app.services.storage_service import (
+    StorageError,
+    delete_stored,
+    generate_storage_key,
+    get_storage_backend,
+    validate_upload,
+)
 from app.services.admin_audit import (
     ACTION_APPROVED,
     ACTION_REJECTED,
@@ -22,7 +29,6 @@ from app.services.admin_audit import (
 from app.services.ocr_service import process_document
 from app.database import SessionLocal
 from app.config import settings
-from app.utils.file_signatures import validate_upload_signature
 
 logger = logging.getLogger(__name__)
 
@@ -37,14 +43,6 @@ def _get_category(doc_type: str) -> str:
     }.get(doc_type, "other")
 
 
-def _remove_quietly(path: str) -> None:
-    """Delete a rejected upload without masking the error that caused it."""
-    try:
-        os.remove(path)
-    except OSError:
-        pass
-
-
 class DocumentService:
 
     @staticmethod
@@ -56,64 +54,43 @@ class DocumentService:
         background_tasks: BackgroundTasks = None
     ):
 
-        os.makedirs(settings.DOCUMENT_UPLOAD_DIR, exist_ok=True)
+        # A sanitized basename: no directory components, so nothing the caller
+        # types can influence where the object lands.
+        original_name = os.path.basename((file.filename or "").replace("\\", "/"))
 
-        # Validate before touching disk: extension allowlist + size cap + a
-        # sanitized basename (no directory components, so no path traversal).
-        original_name = os.path.basename(file.filename or "")
-        extension = os.path.splitext(original_name)[1].lower().lstrip(".")
-        allowed = {
-            item.strip().lower()
-            for item in settings.DOCUMENT_UPLOAD_ALLOWED_EXTENSIONS.split(",")
-            if item.strip()
-        }
-        if not original_name or not extension or extension not in allowed:
+        limit = int(settings.MAX_UPLOAD_SIZE_MB) * 1024 * 1024
+
+        # Read at most one byte over the cap. UploadFile.read(n) returns at
+        # most n bytes, so memory is bounded by the cap (25 MB by default) and
+        # an oversize body is refused without ever being buffered whole.
+        content = await file.read(limit + 1)
+        if content and len(content) > limit:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                 detail=(
-                    "Unsupported document type. Allowed extensions: "
-                    + ", ".join(sorted(allowed))
+                    "File too large. Maximum size is "
+                    f"{settings.MAX_UPLOAD_SIZE_MB} MB."
                 ),
             )
 
-        filename = f"{uuid.uuid4()}_{original_name}"
-        filepath = os.path.join(settings.DOCUMENT_UPLOAD_DIR, filename)
+        # Extension allowlist AND byte signature, checked against the payload
+        # itself: the filename and the browser's Content-Type are both
+        # attacker-supplied. Raises 415 / 400 before anything is stored.
+        extension = validate_upload(original_name, content)
 
-        # Streamed to disk in chunks, stopping at the cap. Reading the whole
-        # body first (as this used to) meant a 25 MB limit that never bounded
-        # memory: twenty concurrent onboarding uploads held 500 MB in RAM, and
-        # an oversize body was buffered in full before being rejected.
-        written = 0
+        # A server-generated key: the uploaded filename never appears in it, so
+        # two people uploading "invoice.pdf" cannot collide and a crafted name
+        # cannot influence the object path.
+        key = generate_storage_key("documents", user_id, extension)
         try:
-            with open(filepath, "wb") as buffer:
-                while True:
-                    chunk = await file.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    written += len(chunk)
-                    if written > settings.DOCUMENT_UPLOAD_MAX_BYTES:
-                        raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=(
-                                "File too large. Maximum size is "
-                                f"{settings.DOCUMENT_UPLOAD_MAX_BYTES} bytes."
-                            ),
-                        )
-                    buffer.write(chunk)
-        except HTTPException:
-            # Never leave a half-written oversize file behind.
-            _remove_quietly(filepath)
-            raise
-
-        # Extension and the browser's Content-Type are both attacker-supplied.
-        # Validate the bytes that actually landed on disk before creating a
-        # Document row or scheduling OCR.
-        signature_ok, signature_error = validate_upload_signature(filepath, extension)
-        if not signature_ok:
-            _remove_quietly(filepath)
+            get_storage_backend().save(key, content)
+        except StorageError:
+            logger.exception("The storage backend could not save an upload")
+            # Deliberately generic: bucket names, paths and provider messages
+            # are operator detail, never client detail.
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=signature_error,
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="The document could not be stored. Please try again.",
             )
 
         doc_category = _get_category(document_type.value)
@@ -122,7 +99,7 @@ class DocumentService:
             user_id=user_id,
             document_type=document_type,
             name=original_name,
-            file_url=filepath,
+            file_url=key,
             doc_category=doc_category,
             verification_status=DocumentStatus.pending
         )
@@ -131,10 +108,10 @@ class DocumentService:
             db.commit()
             db.refresh(document)
         except Exception:
-            # A DB failure must not leave an unreferenced private document on
-            # disk. Re-raise the original failure after removing the upload.
+            # A DB failure must not leave an unreferenced private document in
+            # storage. Re-raise the original failure after removing the object.
             db.rollback()
-            _remove_quietly(filepath)
+            delete_stored(key)
             raise
 
         # Generic uploads ("other") are evidence for manual admin review and
@@ -150,9 +127,13 @@ class DocumentService:
         if document_type != DocumentType.other:
             result = None
             try:
-                result = await run_in_threadpool(
-                    process_document, filepath, document_type.value
-                )
+                # Parsers need a real file. The local backend hands over the
+                # object itself; an object store downloads it to a temp copy
+                # that is removed afterwards.
+                with get_storage_backend().local_path(key) as local_file:
+                    result = await run_in_threadpool(
+                        process_document, local_file, document_type.value
+                    )
             except Exception:
                 # A crashing extractor must not fail the upload or the row:
                 # the document stays pending and recoverable.

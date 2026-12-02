@@ -18,6 +18,12 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models.profile import Profile
+from app.services.storage_service import (
+    StorageError,
+    delete_stored,
+    exists_stored,
+    get_storage_backend,
+)
 
 _PDF_MAGIC = b"%PDF-"
 
@@ -76,14 +82,18 @@ class ProfileBrochureService:
         content = ProfileBrochureService._read_limited(file)
         filename = ProfileBrochureService._validate(file, content)
 
-        directory = settings.PROFILE_BROCHURE_DIR
-        os.makedirs(directory, exist_ok=True)
-        stored_name = f"brochure-{profile.id}.pdf"
-        stored_path = os.path.join(directory, stored_name)
-        with open(stored_path, "wb") as handle:
-            handle.write(content)
+        # One key per company: uploading again replaces the brochure instead of
+        # accumulating files. The key is derived from the profile id, never from
+        # the uploaded filename.
+        stored_path = f"brochures/{profile.id}.pdf"
+        try:
+            get_storage_backend().save(stored_path, content)
+        except StorageError:
+            raise HTTPException(
+                status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="The brochure could not be stored. Please try again.",
+            )
 
-        # Replacing a brochure leaves exactly one file per company.
         previous = profile.brochure_path
         profile.brochure_path = stored_path
         profile.brochure_filename = filename
@@ -94,15 +104,11 @@ class ProfileBrochureService:
             db.commit()
         except Exception:
             db.rollback()
-            if os.path.isfile(stored_path):
-                os.unlink(stored_path)
+            delete_stored(stored_path)
             raise
         db.refresh(profile)
-        if previous and previous != stored_path and os.path.isfile(previous):
-            try:
-                os.unlink(previous)
-            except OSError:
-                pass
+        if previous and previous != stored_path:
+            delete_stored(previous)
         return profile
 
     @staticmethod
@@ -114,16 +120,12 @@ class ProfileBrochureService:
         profile.brochure_size_bytes = None
         profile.brochure_uploaded_at = None
         db.commit()
-        if stored and os.path.isfile(stored):
-            try:
-                os.unlink(stored)
-            except OSError:
-                pass
+        delete_stored(stored)
 
     @staticmethod
     def metadata(profile: Profile) -> dict | None:
         """Public metadata for the profile payload — never the storage path."""
-        if not profile.brochure_path or not os.path.isfile(profile.brochure_path):
+        if not profile.brochure_path or not exists_stored(profile.brochure_path):
             return None
         return {
             "filename": profile.brochure_filename or "company-brochure.pdf",

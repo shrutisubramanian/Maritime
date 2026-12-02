@@ -37,14 +37,7 @@ from app.models.user import User, UserRole
 from app.models.document import Document, DocumentType, DocumentStatus
 from app.utils.password import hash_password
 
-# The H3 storage subsystem (LocalStorageBackend / S3StorageBackend / server-
-# generated keys / upload sniffing / OCR runtime preflight) does not exist in
-# this repository tree, so this module cannot run. Skip it explicitly and
-# loudly rather than failing collection for the entire suite.
-storage_service = pytest.importorskip(
-    "app.services.storage_service",
-    reason="H3 storage subsystem is not implemented in this tree",
-)
+from app.services import storage_service
 from app.services.storage_service import (
     LocalStorageBackend,
     StorageError,
@@ -75,9 +68,19 @@ def setup_db(tmp_path_factory):
     app.dependency_overrides[get_db] = override_get_db
     # Point the local storage backend at an isolated temp dir for this module.
     storage_root = tmp_path_factory.mktemp("h3_uploads")
+    # This module exercises storage, not rate limiting: the per-hour upload
+    # budget would otherwise run out partway through the suite (it uploads far
+    # more documents than a human account would).
+    # Each module holds its OWN reference to the settings singleton, and a
+    # reload in another test module can rebind app.config.settings — so patch
+    # the object each consumer actually reads.
+    from app.services import document_service as document_service_module
+    from app.services import rate_limit_service
+
     with patch.object(storage_service.settings, "UPLOAD_DIR", str(storage_root)), \
          patch.object(storage_service.settings, "STORAGE_BACKEND", "local"), \
-         patch.object(storage_service.settings, "MAX_UPLOAD_SIZE_MB", 1):
+         patch.object(document_service_module.settings, "MAX_UPLOAD_SIZE_MB", 1), \
+         patch.object(rate_limit_service.RateLimitService, "check", return_value=0):
         storage_service.reset_storage_backend_cache()
         yield
     storage_service.reset_storage_backend_cache()
@@ -308,6 +311,9 @@ def test_h3_unauthorized_download_rejected(ctx):
     res = _upload(ctx["user_token"])
     doc_id = res.json()["document"]["id"]
 
+    # The module's logins left the owner's session cookie on the test client;
+    # with it, an "anonymous" request would legitimately be the owner's.
+    client.cookies.clear()
     assert client.get(f"/documents/{doc_id}/file").status_code == 401
     other = {"Authorization": f"Bearer {ctx['other_token']}"}
     assert client.get(f"/documents/{doc_id}/file", headers=other).status_code == 403
@@ -525,7 +531,9 @@ def test_h3_production_requires_s3_backend():
     from app.config import Settings
     env = {
         "DATABASE_URL": "postgresql+psycopg2://u:p@localhost/db",
-        "JWT_SECRET": "x",
+        # Long enough for the JWT-strength production check, so the storage
+        # guard is what fires.
+        "JWT_SECRET": "x" * 40,
         "GEMINI_API_KEY": "test-key",  # satisfy the C1 production check first
         # satisfy the email production fail-fast (runs before the storage check)
         "EMAIL_BACKEND": "smtp",

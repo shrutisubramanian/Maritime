@@ -323,6 +323,12 @@ def test_gmail_env_vars_configure_the_smtp_backend(monkeypatch):
     monkeypatch.setenv("SMTP_FROM_EMAIL", "sender@gmail.com")
     monkeypatch.setenv("SMTP_FROM_NAME", "Nhaav")
     monkeypatch.setenv("SMTP_USE_TLS", "true")
+    # A production boot also requires object storage (uploads must outlive the
+    # container). This test is about email, so satisfy that premise too.
+    monkeypatch.setenv("STORAGE_BACKEND", "s3")
+    monkeypatch.setenv("S3_BUCKET", "nhaav-test")
+    monkeypatch.setenv("S3_ACCESS_KEY_ID", "test-key")
+    monkeypatch.setenv("S3_SECRET_ACCESS_KEY", "test-secret")
 
     settings = Settings()
     assert settings.EMAIL_BACKEND == "smtp"

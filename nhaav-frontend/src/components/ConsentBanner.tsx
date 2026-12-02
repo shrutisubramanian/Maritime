@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { acceptTerms, hasAcceptedTerms } from '../services/termsConsent';
 
 const MANROPE = "'Manrope', sans-serif";
 const INTER = "'Inter', sans-serif";
@@ -9,16 +10,6 @@ const YALE = '#0D3B66';
 const WHITE = '#FFFFFF';
 /** Moonstone Blue #4C9DB0 at ~32% over white — the muted (pre-consent) button. */
 const MOONSTONE_SURFACE = '#62A9BA';
-const STORAGE_KEY = 'nhaav_terms_consent';
-
-const readStoredConsent = (): boolean => {
-  try {
-    return Boolean(window.localStorage.getItem(STORAGE_KEY));
-  } catch {
-    // Storage blocked (private mode, embedded webview) — treat as not accepted.
-    return false;
-  }
-};
 
 /**
  * Site-wide consent bar.
@@ -30,20 +21,18 @@ const readStoredConsent = (): boolean => {
  */
 export const ConsentBanner: React.FC = () => {
   const location = useLocation();
-  const [accepted, setAccepted] = React.useState<boolean>(readStoredConsent);
+  const [accepted, setAccepted] = React.useState<boolean>(hasAcceptedTerms);
   const [checked, setChecked] = React.useState(false);
 
   React.useEffect(() => {
-    setAccepted(readStoredConsent());
+    setAccepted(hasAcceptedTerms());
   }, []);
 
   const accept = React.useCallback(() => {
     if (!checked) return;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, new Date().toISOString());
-    } catch {
-      // Persisting failed; still dismiss for this session so it is not modal-stuck.
-    }
+    // Shared with the login form so it can enable Sign In the moment the terms
+    // are accepted, rather than waiting for a reload.
+    acceptTerms();
     setAccepted(true);
   }, [checked]);
 

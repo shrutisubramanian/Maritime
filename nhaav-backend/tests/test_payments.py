@@ -836,12 +836,17 @@ class TestReceiptValidation:
 
         db = TestingSessionLocal()
         payment = db.query(Payment).filter(Payment.id == uuid.UUID(payment_id)).one()
-        stored = os.path.abspath(payment.receipt_path)
-        receipts_dir = os.path.abspath(settings.PAYMENT_RECEIPTS_DIR)
-        # Stored under the receipts directory under a server-generated uuid name.
-        assert stored.startswith(receipts_dir + os.sep)
-        stem = os.path.splitext(os.path.basename(stored))[0]
-        uuid.UUID(stem)  # raises if the on-disk name is not a generated uuid
+        from app.services.storage_service import exists_stored, is_safe_storage_key
+
+        key = payment.receipt_path
+        # A server-generated object key, never the uploaded name: receipts/
+        # <owner-id>/<uuid4>.<ext>. The traversal in the filename is discarded.
+        assert is_safe_storage_key(key), f"Unsafe receipt key: {key!r}"
+        parts = key.split("/")
+        assert parts[0] == "receipts" and len(parts) == 3, f"Unexpected key: {key!r}"
+        uuid.UUID(parts[1])
+        uuid.UUID(os.path.splitext(parts[2])[0])  # raises unless a generated uuid
+        assert exists_stored(key), "The receipt object should be stored"
         # The display name carries no directory component.
         assert ".." not in payment.receipt_filename and "/" not in payment.receipt_filename
         db.close()

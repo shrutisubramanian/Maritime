@@ -145,6 +145,31 @@ class Settings:
         # filename sanitization, so a caller cannot write outside the upload
         # directory or exhaust memory with an unbounded body.
         self.DOCUMENT_UPLOAD_DIR: str = os.getenv("DOCUMENT_UPLOAD_DIR", "uploads")
+
+        # ------------------------------------------------------------- storage
+        # Where uploaded BYTES live (documents, brochures, payment receipts).
+        #   local - a directory on this machine (development, and a single host
+        #           with a persistent volume);
+        #   s3    - any S3-compatible bucket (Supabase Storage, AWS S3, MinIO,
+        #           Cloudflare R2). Required in production: a container's
+        #           filesystem is discarded on every redeploy and would take
+        #           KYC documents, brochures and receipts with it.
+        # MAX_UPLOAD_SIZE_MB is the single cap applied to document uploads; the
+        # per-feature caps below still apply to their own endpoints.
+        self.STORAGE_BACKEND: str = os.getenv("STORAGE_BACKEND", "local").strip().lower()
+        self.UPLOAD_DIR: str = os.getenv("UPLOAD_DIR", "uploads")
+        self.MAX_UPLOAD_SIZE_MB: int = int(os.getenv("MAX_UPLOAD_SIZE_MB", "25"))
+        self.S3_BUCKET: str = os.getenv("S3_BUCKET", "")
+        self.S3_REGION: str = os.getenv("S3_REGION", "us-east-1")
+        # Supabase Storage and other S3-compatible providers need an explicit
+        # endpoint (e.g. https://<project>.supabase.co/storage/v1/s3). AWS does
+        # not, so this stays empty by default.
+        self.S3_ENDPOINT_URL: str = os.getenv("S3_ENDPOINT_URL", "")
+        self.S3_ACCESS_KEY_ID: str = os.getenv("S3_ACCESS_KEY_ID", "")
+        self.S3_SECRET_ACCESS_KEY: str = os.getenv("S3_SECRET_ACCESS_KEY", "")
+        # Buckets are often shared with other things; a prefix keeps Nhaav's
+        # objects in their own namespace.
+        self.S3_PREFIX: str = os.getenv("S3_PREFIX", "").strip("/")
         # Company brochure: vendors may attach one PDF describing their business.
         # 15 MB is the product limit; it is enforced while streaming the upload,
         # not after it has been buffered.
@@ -436,6 +461,37 @@ class Settings:
                         + ", ".join(missing_email)
                         + " when ENVIRONMENT=production."
                     )
+
+        # ---------------------------------------------------- storage fail-fast
+        # Uploads are the one thing a redeploy can silently destroy, so the
+        # misconfiguration is refused at boot rather than discovered when a
+        # buyer opens a brochure that is no longer there.
+        if self.STORAGE_BACKEND not in ("local", "s3"):
+            raise ValueError(
+                f"Unknown STORAGE_BACKEND {self.STORAGE_BACKEND!r}: "
+                "expected 'local' or 's3'."
+            )
+        if self.is_production and self.STORAGE_BACKEND != "s3":
+            raise ValueError(
+                "STORAGE_BACKEND=s3 is required when "
+                f"ENVIRONMENT={self.ENVIRONMENT}: uploaded KYC documents, "
+                "brochures and payment receipts live on a container filesystem "
+                "that is discarded on the next redeploy."
+            )
+        if self.STORAGE_BACKEND == "s3":
+            missing_storage = []
+            if not self.S3_BUCKET:
+                missing_storage.append("S3_BUCKET")
+            if not self.S3_ACCESS_KEY_ID:
+                missing_storage.append("S3_ACCESS_KEY_ID")
+            if not self.S3_SECRET_ACCESS_KEY:
+                missing_storage.append("S3_SECRET_ACCESS_KEY")
+            if missing_storage:
+                raise ValueError(
+                    "STORAGE_BACKEND=s3 requires "
+                    + ", ".join(missing_storage)
+                    + "."
+                )
 
         # Public frontend origin, used to build the links inside emails
         # (verification / password reset). No trailing slash.

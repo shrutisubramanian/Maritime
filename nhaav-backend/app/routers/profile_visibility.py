@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -24,6 +24,7 @@ from app.models.user import User
 from app.schemas.vendor_marketplace import VisibilityPaymentView
 from app.services.profile_visibility_service import ProfileVisibilityService
 from app.services.rate_limit_service import RateLimitService
+from app.services.storage_service import StorageError, read_stored
 
 router = APIRouter(prefix="/profile-visibility", tags=["Profile Visibility"])
 
@@ -130,8 +131,13 @@ def download_receipt(
     current_user: User = Depends(get_current_user_identity),
 ):
     record = ProfileVisibilityService.authorize_receipt(db, current_user, payment_id)
-    return FileResponse(
-        record.receipt_path,
+    try:
+        payload = read_stored(record.receipt_path)
+    except StorageError:
+        raise HTTPException(status_code=404, detail="Receipt not found")
+    filename = (record.receipt_filename or "receipt").replace('"', "")
+    return Response(
+        content=payload,
         media_type=record.receipt_content_type or "application/octet-stream",
-        filename=record.receipt_filename,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

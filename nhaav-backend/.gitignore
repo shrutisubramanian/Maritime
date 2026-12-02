@@ -36,3 +36,10 @@ uploads/**
 # only through the authorized marketplace endpoint, never committed.
 profile_brochures/
 profile_brochures/**
+
+# Local object-storage root when STORAGE_BACKEND=local and UPLOAD_DIR is
+# pointed at the repository root (documentation screenshots of uploads, etc.).
+receipts/
+
+# Test and server logs (pytest_*.log, api*.log, vite*.log) are local evidence.
+*.log

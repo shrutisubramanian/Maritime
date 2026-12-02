@@ -64,6 +64,10 @@ export const Marketplace: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const isMobile = useIsMobile();
+  // Vendor accounts may browse the marketplace, but company profiles are open to
+  // clients only (the API answers 403 vendor_profile_private otherwise). Do not
+  // offer an action that cannot succeed; explain the state instead.
+  const isVendorAccount = user?.role === 'provider' || user?.role === 'supplier';
   // On phones the category rail is an overlay drawer (same scrim pattern as
   // the dashboards), opened from the results header.
   const [categoriesOpen, setCategoriesOpen] = useState(false);
@@ -285,6 +289,34 @@ export const Marketplace: React.FC = () => {
             {activeTab.blurb} Choose a category to see the companies registered in it, then open a
             company's profile for its declared capabilities, coverage and contact details.
           </p>
+
+          {isVendorAccount && (
+            <div
+              role="note"
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '0.6rem',
+                padding: '0.8rem 1rem',
+                borderRadius: 12,
+                border: `1px solid ${T.border}`,
+                background: T.bgLow,
+                color: T.text,
+                fontSize: '0.85rem',
+                lineHeight: 1.5,
+                margin: '0 0 1.25rem',
+                maxWidth: 820,
+              }}
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: '1.15rem', flexShrink: 0 }}>
+                info
+              </span>
+              <span>
+                Company profiles are not available to provider accounts. You can browse and
+                filter the marketplace here; open your own company profile from your dashboard.
+              </span>
+            </div>
+          )}
 
           {/* Search + filters */}
           <div
@@ -693,7 +725,11 @@ export const Marketplace: React.FC = () => {
                       <CompanyCardView
                         key={company.profile_id}
                         company={company}
-                        onOpen={() => navigate(`/company/${company.profile_id}`)}
+                        onOpen={
+                          isVendorAccount
+                            ? undefined
+                            : () => navigate(`/company/${company.profile_id}`)
+                        }
                       />
                     ))}
                   </div>

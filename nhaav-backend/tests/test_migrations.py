@@ -36,8 +36,8 @@ ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
 
 # Revision chain (see alembic/versions). There is exactly one head.
 OLD_HEAD = "3f3cfac91e8a"          # documents.name / extracted_text added
-PRE_HEAD = "e3f4a5b6c7d8"          # immediate parent of HEAD
-HEAD = "b1c9d2e3f4a5"              # shared bank credit (one claim per UTR)
+PRE_HEAD = "b1c9d2e3f4a5"          # immediate parent of HEAD
+HEAD = "f1a2b3c4d5e6"              # repaired ACTIVE-pass partial unique indexes
 
 # Exact schema produced by `alembic upgrade head` on SQLite.
 EXPECTED_TABLES = {

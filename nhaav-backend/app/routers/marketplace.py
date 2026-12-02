@@ -493,14 +493,14 @@ def company_brochure(
     discoverable (approved + paid visibility) at the moment of download, so an
     expired company cannot keep handing out its document through an old link.
     """
-    import os
     import uuid as _uuid
 
     from fastapi import HTTPException as _HTTPException
-    from fastapi.responses import FileResponse
+    from fastapi.responses import Response
 
     from app.models.profile import Profile
     from app.services.profile_visibility_service import ProfileVisibilityService
+    from app.services.storage_service import StorageError, read_stored
 
     try:
         parsed = _uuid.UUID(profile_id)
@@ -515,13 +515,16 @@ def company_brochure(
         raise _HTTPException(status_code=404, detail="Brochure not found")
     if not ProfileVisibilityService.is_publicly_discoverable(db, profile):
         raise _HTTPException(status_code=404, detail="Brochure not found")
-    if not os.path.isfile(profile.brochure_path):
+    try:
+        payload = read_stored(profile.brochure_path)
+    except StorageError:
         raise _HTTPException(status_code=404, detail="Brochure not found")
 
-    return FileResponse(
-        profile.brochure_path,
+    filename = (profile.brochure_filename or "company-brochure.pdf").replace('"', "")
+    return Response(
+        content=payload,
         media_type="application/pdf",
-        filename=profile.brochure_filename or "company-brochure.pdf",
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
     )
 
 

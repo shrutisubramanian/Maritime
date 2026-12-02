@@ -198,19 +198,26 @@ class AccessToken(Base):
         # Guarded on BOTH columns: `owner_user_id` is the entitlement boundary,
         # `current_user_id` is the session holder — they must never diverge for
         # an ACTIVE row, so either index alone would fail a double-commit.
+        #
+        # THE PREDICATE MUST MATCH WHAT IS STORED. `SQLEnum(native_enum=False)`
+        # persists the enum NAME, i.e. lowercase 'active' — not the value
+        # 'ACTIVE'. Predicating on 'ACTIVE' matched no row and left the index
+        # unenforced, which is how two passes could go ACTIVE on concurrent
+        # logins. Keep this lowercase; migration f1a2b3c4d5e6 repairs existing
+        # databases.
         Index(
             "uq_access_tokens_active_per_owner",
             "owner_user_id",
             unique=True,
-            sqlite_where=text("status = 'ACTIVE'"),
-            postgresql_where=text("status = 'ACTIVE'"),
+            sqlite_where=text("status = 'active'"),
+            postgresql_where=text("status = 'active'"),
         ),
         Index(
             "uq_access_tokens_active_per_user",
             "current_user_id",
             unique=True,
-            sqlite_where=text("status = 'ACTIVE'"),
-            postgresql_where=text("status = 'ACTIVE'"),
+            sqlite_where=text("status = 'active'"),
+            postgresql_where=text("status = 'active'"),
         ),
     )
 

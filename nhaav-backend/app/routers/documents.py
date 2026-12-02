@@ -12,7 +12,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -22,6 +22,12 @@ from app.models.document import Document, DocumentType
 from app.schemas.document import DocumentResponse
 from app.services.document_service import DocumentService
 from app.services.rate_limit_service import RateLimitService
+from app.services.storage_service import (
+    StorageError,
+    delete_stored,
+    media_type_for,
+    read_stored,
+)
 
 router = APIRouter(
     prefix="/documents",
@@ -106,10 +112,10 @@ def get_my_document_file(
     Serve a stored document as a blob to its OWNER (admins may also read).
 
     `services/documents.ts -> getDocumentFile` calls this to render inline
-    previews with the caller's JWT. Storage is a local upload directory (see
-    DocumentService.upload_document) and documents are never exposed on a
-    public URL, so the lookup is scoped to the caller: someone else's document
-    is a 403, an unknown id a 404.
+    previews with the caller's JWT. Bytes live in object storage behind a
+    server-generated key (see DocumentService.upload_document) and are never
+    exposed on a public URL, so the lookup is scoped to the caller: someone
+    else's document is a 403, an unknown id a 404.
     """
     doc = db.query(Document).filter(Document.id == document_id).first()
     if doc is None:
@@ -119,12 +125,19 @@ def get_my_document_file(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not allowed to access this document",
         )
-    if not doc.file_url or not os.path.isfile(doc.file_url):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stored file not found")
+    try:
+        payload = read_stored(doc.file_url)
+    except StorageError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Stored file not found"
+        )
 
-    return FileResponse(
-        doc.file_url,
-        filename=doc.name or os.path.basename(doc.file_url),
+    extension = os.path.splitext(doc.file_url or doc.name or "")[1].lstrip(".")
+    filename = (doc.name or "document").replace('"', "")
+    return Response(
+        content=payload,
+        media_type=media_type_for(extension),
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
     )
 
 
@@ -157,13 +170,10 @@ def delete_my_document(
     db.delete(doc)
     db.commit()
 
-    if stored_path and os.path.isfile(stored_path):
-        try:
-            os.remove(stored_path)
-        except OSError:
-            # The document is already gone from the user's view; a leftover
-            # blob on disk is an operator concern, not a client error.
-            logger.warning("Could not remove stored document file %s", stored_path)
+    # The document is already gone from the user's view; delete_stored is
+    # best-effort, so a storage hiccup is an operator concern, not a client
+    # error. (delete_stored never raises.)
+    delete_stored(stored_path)
 
     return {"status": "Document deleted"}
 

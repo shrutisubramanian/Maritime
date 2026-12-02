@@ -15,3 +15,10 @@ node_modules/
 # OS
 .DS_Store
 Thumbs.db
+# Local agent/debug artifacts: never part of a release revision.
+.freebuff/
+*.log
+smoke-*.png
+marketplace-*.png
+terms-page.png
+nhaav-src-backup-*.tar.gz

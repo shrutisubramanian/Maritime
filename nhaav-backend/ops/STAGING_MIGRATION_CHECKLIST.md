@@ -5,8 +5,15 @@ verify it before any production decision. This document does not authorize
 running anything against production. Production schema changes need their own
 approval, backup proof and maintenance window.
 
-Current Alembic head in this repository: `c6d7e8f9a0b1` (`One live quote per
-provider per request`). The local SQLite database is at that head.
+Current Alembic head in this repository: `f1a2b3c4d5e6` (`Repair the active-pass
+index predicate`). The parent revision is `c6d7e8f9a0b1` (`One live quote per
+provider per request`). The local SQLite database is at the new head.
+
+The newest revision deletes duplicate `active` rows (keeping the one with the
+latest expiry, re-pointing nothing else) and rebuilds both partial unique
+indexes with the lowercase predicate that matches the stored enum name. It is
+idempotent: on a database with no duplicates it only rebuilds the indexes. Review
+its DELETE before running it against a real project.
 
 ---
 
@@ -20,7 +27,7 @@ provider per request`). The local SQLite database is at that head.
       taken after the last known-good backup. Never point this at production.
 - [ ] A fresh backup/snapshot exists and its restore has been tested once.
 - [ ] `python -m alembic heads` on the release commit prints exactly one head:
-      `c6d7e8f9a0b1`.
+      `f1a2b3c4d5e6`.
 - [ ] The application image/commit to be tested is identified (SHA + build tag).
 
 ## 1. Record the starting state (read-only)
@@ -42,16 +49,17 @@ minimum record:
 - [ ] Take a Supabase snapshot / `pg_dump` immediately before migrating and
       record its identifier and timestamp.
 - [ ] Confirm the dump is non-zero and restorable in a scratch project.
-- [ ] Confirm uploaded files are backed up separately: `uploads/`,
-      `profile_brochures/` (these live on the app's persistent volume, not in
-      PostgreSQL).
+- [ ] Confirm uploaded files are backed up separately: the object-storage
+      bucket behind `STORAGE_BACKEND=s3` (or `uploads/` when a staging
+      deployment still uses `local`). They are never in PostgreSQL.
 
 ## 3. Dry run on a disposable clone (never on staging)
 
 `alembic upgrade head --sql` is **not** a reliable dry run for this chain: some
 migrations use `batch_alter_table`, which needs live reflection, and
-`c6d7e8f9a0b1` executes a duplicate-check query on the live bind. Offline SQL can
-fail or omit that check. Use a disposable database clone instead.
+`c6d7e8f9a0b1` executes a duplicate-check query on the live bind, and
+`f1a2b3c4d5e6` deletes duplicate rows. Offline SQL can fail or omit those steps.
+Use a disposable database clone instead.
 
 ```powershell
 # From nhaav-backend/. Use a CLONE URL, not the staging URL.
@@ -59,7 +67,7 @@ $env:DATABASE_URL = "postgresql://USER:PASSWORD@CLONE-HOST:5432/DBNAME?sslmode=r
 python -m alembic current
 python -m alembic history --verbose | Select-Object -First 40
 python -m alembic upgrade head
-python -m alembic current          # must print c6d7e8f9a0b1
+python -m alembic current          # must print f1a2b3c4d5e6
 ```
 
 - [ ] The clone starts from the same snapshot/state as staging.
@@ -77,7 +85,7 @@ Only after the clone run is clean and the backup is verified.
 $env:DATABASE_URL = $env:STAGING_DATABASE_URL
 python -m alembic current          # record before
 python -m alembic upgrade head     # reviewed, single step
-python -m alembic current          # must print c6d7e8f9a0b1 (head)
+python -m alembic current          # must print f1a2b3c4d5e6 (head)
 ```
 
 - [ ] Exit code 0 for every command.
@@ -131,8 +139,8 @@ Do not proceed to production unless all of these are recorded:
 - [ ] No unexpected row-count change.
 - [ ] Backup + restore test evidence.
 - [ ] Full auth + payment + upload smoke test evidence on the staging origin.
-- [ ] Persistent volume mounted at `/app/uploads` and `/app/profile_brochures`,
-      surviving a restart.
+- [ ] `STORAGE_BACKEND=s3` with a private bucket, verified by uploading a
+      document, restarting the service and downloading it again.
 - [ ] `TRUST_PROXY_HEADERS` decided from the actual proxy topology (see report).
 - [ ] `ops/supabase_read_only_inspection.sql` output archived for the
       production pre-check.

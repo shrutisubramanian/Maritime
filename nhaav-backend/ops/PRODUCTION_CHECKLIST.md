@@ -4,7 +4,7 @@ Prepared from source inspection on **2026-11-04**. Nothing in this checklist was
 executed against production. Values in `<ANGLE_BRACKETS>` are placeholders; no
 secret belongs in this file, in Git, in the frontend bundle, or in logs.
 
-Current verified Alembic head: **`c6d7e8f9a0b1`** (single head).
+Current verified Alembic head: **`f1a2b3c4d5e6`** (single head).
 
 ---
 
@@ -14,7 +14,8 @@ Current verified Alembic head: **`c6d7e8f9a0b1`** (single head).
 - [ ] Backend image digest and frontend build artifact recorded.
 - [ ] Database backup/PITR snapshot taken **after** the last write freeze and its
       restore tested in a scratch project.
-- [ ] Upload/brochure volume snapshot or copy recorded separately from PostgreSQL.
+- [ ] Object-storage bucket (uploads/brochures/receipts) backup or replication
+      verified separately from PostgreSQL.
 - [ ] Change window and rollback owner agreed.
 - [ ] No secret is committed: `.env`, `.env.*` backups, `.admin-credentials.txt`,
       SMTP passwords, database URLs and JWT secrets stay in the platform secret
@@ -47,7 +48,7 @@ DATABASE_URL=postgresql://<USER>:<PASSWORD>@<DIRECT-HOST>:5432/<DB>?sslmode=requ
       has been tested.
 - [ ] Monitoring covers connections, storage, slow queries, lock waits, and
       replication/HA status if applicable.
-- [ ] `alembic current` on the target prints `c6d7e8f9a0b1` before traffic.
+- [ ] `alembic current` on the target prints `f1a2b3c4d5e6` before traffic.
 - [ ] Read-only inspection has been run and archived; no unexpected duplicate
       live UTRs and no orphan access rows.
 
@@ -58,24 +59,42 @@ clone, then apply to staging, then production under the approved window.
 
 ## 2. Persistent file storage
 
-The application writes to the **local filesystem**. There is no S3/object
-storage backend in this codebase.
+Uploaded bytes (KYC/verification documents, company brochures, payment
+receipts) go through `app/services/storage_service.py`. Two backends exist:
+**`local`** (a directory) and **`s3`** (any S3-compatible bucket). Production
+MUST use `s3` — the application refuses to boot in production with `local`,
+because a container filesystem is discarded on every redeploy and would take
+every uploaded document with it.
 
 ```text
-DOCUMENT_UPLOAD_DIR=/app/uploads
-PROFILE_BROCHURE_DIR=/app/profile_brochures
-PAYMENT_RECEIPTS_DIR=/app/uploads/payment_receipts
+STORAGE_BACKEND=s3
+S3_BUCKET=<bucket>
+S3_REGION=<region>
+S3_ENDPOINT_URL=<https://<project>.supabase.co/storage/v1/s3>   # Supabase/R2/MinIO; empty for AWS
+S3_ACCESS_KEY_ID=<access key>
+S3_SECRET_ACCESS_KEY=<secret key>
+S3_PREFIX=nhaav            # optional namespace inside a shared bucket
+MAX_UPLOAD_SIZE_MB=25
 ```
 
-- [ ] Persistent volumes are mounted at **`/app/uploads`** and
-      **`/app/profile_brochures`**; receipts live under the uploads volume.
-- [ ] The container runs as non-root `appuser`; both mounts are writable by that
-      uid/gid, including the receipts subdirectory.
+- [ ] The bucket is **private**. Objects are served only by the API, after its
+owner/admin checks (`/documents/<id>/file`, `/admin/verification/documents/<id>/file`,
+`/companies/<profile>/brochure`, `/payments/<id>/receipt` and the listing-fee /
+visibility equivalents). No public bucket policy and no signed public URLs.
+- [ ] For Supabase Storage: create the bucket, keep it private, and copy the S3
+      access key/secret from Project Settings → Storage → S3 access keys. The
+      endpoint is `https://<project-ref>.supabase.co/storage/v1/s3`.
+- [ ] The credentials are read-only for nothing else: scope them to this
+      bucket if the provider allows it.
 - [ ] A restart/redeploy does not lose an uploaded KYC document, brochure, or
-      payment receipt.
-- [ ] Volume backup/snapshot is scheduled and restorable independently of the DB.
-- [ ] Disk capacity and inode alerts exist; upload limits are understood:
-      documents 25 MB, brochures 15 MB, receipts 5 MB (defaults).
+      payment receipt — upload one, redeploy, download it again.
+- [ ] Bucket versioning/lifecycle and backup are scheduled and restorable
+      independently of the database.
+- [ ] Upload limits are understood: documents 25 MB (`MAX_UPLOAD_SIZE_MB`),
+      brochures 15 MB, receipts 5 MB (per-feature caps override where set).
+- [ ] Existing files from a `local` deployment are copied into the bucket
+      before switching: the database stores the old filesystem paths, and
+      `read_stored()` still reads them, but they disappear with the volume.
 - [ ] Uploaded files are not served as public static paths; downloads go through
       authenticated authorization checks.
 - [ ] OCR system dependencies exist in the runtime: `tesseract-ocr`,

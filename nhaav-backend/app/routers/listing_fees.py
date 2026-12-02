@@ -16,7 +16,7 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -29,6 +29,7 @@ from app.schemas.listing_fee import (
     ListingFeeListResponse,
 )
 from app.services.listing_fee_service import ListingFeeService
+from app.services.storage_service import StorageError, read_stored
 
 router = APIRouter(prefix="/listing-fees", tags=["Listing Fees"])
 
@@ -139,10 +140,15 @@ def download_receipt(
 ):
     """Owner or admin only; anyone else receives 404 so existence never leaks."""
     fee = ListingFeeService.authorize_receipt(db, current_user, fee_id)
-    return FileResponse(
-        fee.receipt_path,
+    try:
+        payload = read_stored(fee.receipt_path)
+    except StorageError:
+        raise HTTPException(status_code=404, detail="Receipt not found")
+    filename = (fee.receipt_filename or "receipt").replace('"', "")
+    return Response(
+        content=payload,
         media_type=fee.receipt_content_type or "application/octet-stream",
-        filename=fee.receipt_filename,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 

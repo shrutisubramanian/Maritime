@@ -400,8 +400,16 @@ class AuthService:
         )
 
     @staticmethod
-    def refresh_access_token(db: Session, refresh_token: str) -> TokenResponse:
-        """Validates refresh token and issues new access and refresh tokens."""
+    def refresh_access_token(
+        db: Session, refresh_token: str, device_id: str | None = None
+    ) -> TokenResponse:
+        """Validates refresh token and issues new access and refresh tokens.
+
+        ``device_id`` is subject to the ONE DEVICE PER LOGIN rule: the refresh
+        token outlives the JWT, so without this check a device that already lost
+        the session could keep minting fresh credentials from the token it still
+        holds.
+        """
         try:
             payload = jwt.decode(refresh_token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
             if payload.get("type") != "refresh":
@@ -415,6 +423,14 @@ class AuthService:
             user = db.query(User).filter(User.id == user_id).first()
             if not user:
                 raise HTTPException(status_code=401, detail="User not found")
+
+            # ONE DEVICE PER LOGIN on the refresh path: a device that was signed
+            # out by a switch must not be able to mint fresh credentials. Checked
+            # BEFORE the token is consumed, so a refused attempt changes nothing
+            # (the owning device's session is untouched).
+            from app.services.device_session_service import DeviceSessionService
+
+            DeviceSessionService.assert_request_device(user, device_id)
 
             # A password reset ends every older session: a refresh token minted
             # before the reset must not be exchangeable for a working access

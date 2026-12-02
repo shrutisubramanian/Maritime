@@ -15,7 +15,7 @@ the service, so no session gate is required to pay — or to be refused.
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -29,6 +29,7 @@ from app.schemas.payment import (
 )
 from app.services.payment_service import PaymentService, money_breakdown
 from app.services.rate_limit_service import RateLimitService
+from app.services.storage_service import StorageError, read_stored
 from app.services.subscription_service import (
     SubscriptionService,
     plan_validity_days,
@@ -197,8 +198,13 @@ def download_receipt(
     live outside any static mount, so this is the only way to read one.
     """
     payment = PaymentService.authorize_receipt(db, current_user, payment_id)
-    return FileResponse(
-        payment.receipt_path,
+    try:
+        payload = read_stored(payment.receipt_path)
+    except StorageError:
+        raise HTTPException(status_code=404, detail="Receipt not found")
+    filename = (payment.receipt_filename or "receipt").replace('"', "")
+    return Response(
+        content=payload,
         media_type=payment.receipt_content_type or "application/octet-stream",
-        filename=payment.receipt_filename,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

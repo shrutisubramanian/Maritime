@@ -207,12 +207,17 @@ def refresh_token(
     http_request: Request,
     response: Response,
     db: Session = Depends(get_db),
+    device_id_header: str | None = Header(None, alias="X-Device-Id"),
 ):
     """
     Exchanges a valid refresh token for a new access token and refresh token.
 
     Rate limited per source network: a refresh token cannot be guessed (it is
     HMAC-signed), so the budget exists to bound flood/CPU abuse, not guessing.
+
+    ONE DEVICE PER LOGIN applies here too: the refresh token outlives the JWT,
+    so a device that no longer holds the session is refused (401) rather than
+    handed fresh credentials.
     """
     RateLimitService.check_auth_rate_limit(
         db, "auth_refresh_ip", client_ip(http_request)
@@ -226,7 +231,9 @@ def refresh_token(
             detail="Missing refresh token",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    tokens = AuthService.refresh_access_token(db=db, refresh_token=refresh_token)
+    tokens = AuthService.refresh_access_token(
+        db=db, refresh_token=refresh_token, device_id=device_id_header
+    )
     set_session_cookies(response, tokens.access_token, tokens.refresh_token)
     if not settings.EXPOSE_SESSION_TOKENS:
         tokens.access_token = None

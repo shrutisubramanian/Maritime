@@ -13,11 +13,14 @@
 #   PAYMENT_BANK_ACCOUNT_NUMBER/PAYMENT_BANK_IFSC
 # No secrets are baked into the image.
 #
-# IMPORTANT — uploads are on the LOCAL FILESYSTEM (uploads/, profile_brochures/,
-# uploads/payment_receipts/). There is no S3/object-storage backend in this
-# codebase. Attach a persistent volume at /app/uploads and
-# /app/profile_brochures, or uploaded KYC documents, brochures and payment
-# receipts are lost on every redeploy.
+# IMPORTANT — uploaded files (verification documents, company brochures,
+# payment receipts) are stored through app/services/storage_service.py.
+# Production MUST set STORAGE_BACKEND=s3 together with S3_BUCKET,
+# S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY (plus S3_REGION, and
+# S3_ENDPOINT_URL for Supabase Storage / R2 / MinIO). The app refuses to boot
+# in production with the local backend, because a container filesystem is
+# discarded on every redeploy. STORAGE_BACKEND=local remains supported for
+# development and staging, where /app/uploads can be mounted as a volume.
 
 FROM python:3.13-slim
 

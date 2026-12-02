@@ -46,6 +46,12 @@ from app.models.supply_listing import SupplyListing, SupplyListingStatus
 from app.models.user import User, UserRole
 from app.services.notification_service import NotificationService
 from app.services.payment_service import PaymentService
+from app.services.storage_service import (
+    StorageError,
+    delete_stored,
+    generate_storage_key,
+    get_storage_backend,
+)
 from app.utils.timezone import as_utc
 
 #: The two approved showcase plans. Integer paise, days and labels live here —
@@ -330,10 +336,9 @@ class ListingFeeService:
 
         extension, content_type, content = PaymentService._validate_receipt(file)
 
-        receipts_dir = settings.PAYMENT_RECEIPTS_DIR
-        os.makedirs(receipts_dir, exist_ok=True)
-        stored_name = f"{uuid.uuid4()}.{extension}"
-        stored_path = os.path.join(receipts_dir, stored_name)
+        # Private object storage key (never a filesystem path): a listing-fee
+        # receipt must survive a redeploy of the API container.
+        stored_path = generate_storage_key("receipts", user.id, extension)
         display_name = PaymentService._safe_display_name(getattr(file, "filename", None))
         now = datetime.utcnow()
 
@@ -354,8 +359,13 @@ class ListingFeeService:
         )
 
         try:
-            with open(stored_path, "wb") as buffer:
-                buffer.write(content)
+            try:
+                get_storage_backend().save(stored_path, content)
+            except StorageError:
+                raise HTTPException(
+                    status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="The receipt could not be stored. Please try again.",
+                )
 
             fee = ListingFee(
                 bank_credit_id=credit.id,
@@ -399,11 +409,7 @@ class ListingFeeService:
 
     @staticmethod
     def _discard(path: str) -> None:
-        try:
-            if os.path.exists(path):
-                os.remove(path)
-        except OSError:
-            pass
+        delete_stored(path)
 
     # --------------------------------------------------------------- queries
     @staticmethod
