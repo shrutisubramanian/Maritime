@@ -1472,10 +1472,13 @@ export const ProviderVerification: React.FC<ProviderVerificationProps> = ({ role
 
                   {/* GIVE PASSES — clients only. Vendors hold no passes and have no
                       session limit; their money buys listing showcase time, which is
-                      verified in the Listing Fees queue with a 1-month/1-year period. */}
+                      verified in the Listing Fees queue with a 1-month/1-year period.
+                      So the pass panel is not rendered for them at all, and the
+                      listing-fee flow is explained in its place. */}
+                  {activeDetail.role === 'client' && (
                   <div
                     style={{
-                      display: activeDetail.role === 'client' ? 'flex' : 'none',
+                      display: 'flex',
                       flexDirection: 'column',
                       gap: '0.75rem',
                       paddingTop: '1.5rem',
@@ -1602,9 +1605,80 @@ export const ProviderVerification: React.FC<ProviderVerificationProps> = ({ role
                             {option.months} months
                           </span>
                         </button>
-                      ))}
+                                              ))}
                     </div>
                   </div>
+                  )}
+
+                  {/* VENDORS BUY SHOWCASE TIME, NOT PASSES. The API refuses a pass
+                      grant for a supplier or service provider (422), so this panel
+                      explains where their money actually goes instead. */}
+                  {activeDetail.role !== 'client' && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.75rem',
+                        paddingTop: '1.5rem',
+                        borderTop: `1px solid ${C.border}`,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span
+                          className="material-symbols-outlined"
+                          style={{ color: C.primary, fontSize: '1.1rem' }}
+                        >
+                          storefront
+                        </span>
+                        <span
+                          style={{
+                            fontSize: '0.65rem',
+                            fontWeight: 700,
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.15em',
+                            color: C.dim,
+                          }}
+                        >
+                          Listing showcase fees
+                        </span>
+                      </div>
+                      <p style={{ fontSize: '0.78rem', color: C.muted, margin: 0, lineHeight: 1.6 }}>
+                        Suppliers and service providers <strong style={{ color: C.text }}>do not use access passes</strong> —
+                        there is no pass pack to issue here. Their money buys marketplace
+                        showcase time for a single listing: <strong style={{ color: C.text }}>₹1,000 + 18% GST for 1 month</strong>{' '}
+                        or <strong style={{ color: C.text }}>₹10,000 + 18% GST for 12 months</strong>.
+                      </p>
+                      <p style={{ fontSize: '0.78rem', color: C.muted, margin: 0, lineHeight: 1.6 }}>
+                        Approving this account only verifies its documents. Verify the listing
+                        payment in the <strong style={{ color: C.text }}>Listing Fees</strong> queue and
+                        choose the 1-month or 1-year period there — the listing goes live for that window.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => navigate('/admin/listing-fees')}
+                        style={{
+                          alignSelf: 'flex-start',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          padding: '0.65rem 1rem',
+                          borderRadius: 12,
+                          background: C.bgHigh,
+                          color: C.text,
+                          border: `1px solid ${C.borderV}`,
+                          cursor: 'pointer',
+                          fontFamily: I,
+                          fontWeight: 700,
+                          fontSize: '0.8rem',
+                        }}
+                      >
+                        Open the Listing Fees queue
+                        <span className="material-symbols-outlined" style={{ fontSize: '1rem' }}>
+                          arrow_forward
+                        </span>
+                      </button>
+                    </div>
+                  )}
 
                   {/* ACTION CONTROL BUTTONS */}
                   <div style={{ display: 'flex', gap: '1rem', paddingTop: '1.5rem', borderTop: `1px solid ${C.border}` }}>
