@@ -17,6 +17,9 @@ python-multipart>=0.0.6
 # Database Drivers
 # If you are using PostgreSQL, keep this uncommented:
 psycopg2-binary>=2.9.9
+# psycopg (v3) with pre-compiled binary: required by the production DATABASE_URL
+# which uses the postgresql+psycopg:// SQLAlchemy dialect (Supabase / Railway).
+psycopg[binary]>=3.1.0
 # If using MySQL instead, uncomment below:
 # pymysql>=1.1.0
 
