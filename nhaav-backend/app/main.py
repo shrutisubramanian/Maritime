@@ -1,4 +1,5 @@
 import logging
+import sys
 import re
 import secrets as _secrets
 
@@ -362,8 +363,10 @@ def readiness():
     try:
         db.execute(text("SELECT 1"))
     except Exception as exc:
-        logging.getLogger("app.readiness").error(
-            "readiness database check failed: %s", _readiness_failure_detail(exc)
+        print(
+            f"readiness database check failed: {_readiness_failure_detail(exc)}",
+            file=sys.stderr,
+            flush=True,
         )
         raise HTTPException(status_code=503, detail="Database unavailable")
     finally:
