@@ -1,3 +1,5 @@
+import logging
+import re
 import secrets as _secrets
 
 from fastapi import FastAPI, HTTPException, Request
@@ -316,6 +318,31 @@ def health():
     return {"status": "ok"}
 
 
+def _readiness_failure_detail(exc: Exception) -> str:
+    """Diagnostic text for a failed readiness probe, with credentials removed.
+
+    TEMPORARY DIAGNOSTIC: the readiness probe used to discard the database
+    exception, leaving only a bare 503 in the logs. This keeps the HTTP
+    behaviour unchanged while making the cause visible. It must never emit a
+    connection string or password, so any ``scheme://user:secret@host`` userinfo
+    is redacted and the configured password is scrubbed if it appears verbatim.
+    """
+    root = exc
+    # SQLAlchemy wraps driver errors; the driver's own message is the useful one.
+    orig = getattr(exc, "orig", None)
+    if orig is not None:
+        root = orig
+    text = f"{type(exc).__name__}: {exc}"
+    if root is not exc:
+        text += f" | driver {type(root).__name__}: {root}"
+    text = re.sub(r"([A-Za-z0-9+.\-]+://)[^/@\s]+@", r"\1***@", text)
+    configured = settings.DATABASE_URL or ""
+    match = re.match(r"[A-Za-z0-9+.\-]+://[^:/@]+:([^@]*)@", configured)
+    if match and match.group(1):
+        text = text.replace(match.group(1), "***")
+    return text
+
+
 @app.get("/health/ready", tags=["Health"])
 def readiness():
     """Readiness probe: confirms the DATABASE_URL actually answers.
@@ -334,7 +361,10 @@ def readiness():
     db = SessionLocal()
     try:
         db.execute(text("SELECT 1"))
-    except Exception:
+    except Exception as exc:
+        logging.getLogger("app.readiness").error(
+            "readiness database check failed: %s", _readiness_failure_detail(exc)
+        )
         raise HTTPException(status_code=503, detail="Database unavailable")
     finally:
         db.close()
