@@ -49,13 +49,20 @@ def upgrade() -> None:
     with op.batch_alter_table('profiles', schema=None) as batch_op:
         batch_op.add_column(sa.Column('skills', sa.JSON(), nullable=True))
 
-    with op.batch_alter_table('documents', schema=None) as batch_op:
-        batch_op.alter_column(
-            'document_type',
-            existing_type=_OLD_DOC_ENUM,
-            type_=_NEW_DOC_ENUM,
-            nullable=False,
+    bind = op.get_bind()
+    if bind.dialect.name == 'postgresql':
+        # sa.Enum alterations do not add members to a PostgreSQL enum type.
+        bind.execute(
+            sa.text("ALTER TYPE documenttype ADD VALUE IF NOT EXISTS 'quotation'")
         )
+    else:
+        with op.batch_alter_table('documents', schema=None) as batch_op:
+            batch_op.alter_column(
+                'document_type',
+                existing_type=_OLD_DOC_ENUM,
+                type_=_NEW_DOC_ENUM,
+                nullable=False,
+            )
 
 
 def downgrade() -> None:
@@ -68,6 +75,10 @@ def downgrade() -> None:
             "Reclassify them first."
         )
 
+    if op.get_bind().dialect.name == 'postgresql':
+        # PostgreSQL cannot remove a single enum member; it is left in place and
+        # the upgrade stays idempotent through IF NOT EXISTS.
+        return
     with op.batch_alter_table('documents', schema=None) as batch_op:
         batch_op.alter_column(
             'document_type',

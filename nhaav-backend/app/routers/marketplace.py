@@ -49,12 +49,60 @@ def _approved_service_rows(db: Session) -> List[Service]:
         .options(joinedload(Service.provider))
         .filter(Service.is_active.is_(True))
         .filter(Profile.verification_status == VerificationStatus.verified)
-        # PAID PLACEMENT: a card exists only while its 60-day paid window runs.
+        # PAID PLACEMENT: a card exists only while its paid window runs — 30 days
+        # for the 1-month plan, 365 days for the 1-year plan.
         # An approved listing whose window is missing or expired is not on the
         # marketplace at all — it is not rejected, it is simply not paid for.
         .filter(Service.expires_at.isnot(None), Service.expires_at > now)
         .all()
     )
+
+
+def _clean_port_names(values) -> List[str]:
+    """Port names as configured: trimmed, non-empty, unique ignoring case."""
+    seen: set[str] = set()
+    cleaned: List[str] = []
+    for raw in values or []:
+        if not isinstance(raw, str):
+            continue
+        name = raw.strip()
+        if not name:
+            continue
+        key = name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(name)
+    return cleaned
+
+
+def _listing_ports(svc: Service) -> List[str]:
+    """The ports a service listing really covers.
+
+    An explicit port on the listing always wins. When the listing has none,
+    the provider's configured profile coverage (``Profile.ports_served`` — the
+    same coverage its company profile shows) applies. A missing profile or an
+    empty coverage list means no ports; nothing is invented.
+    """
+    explicit = _clean_port_names([svc.port_id])
+    if explicit:
+        return explicit
+    profile = svc.provider
+    if profile is None:
+        return []
+    return _clean_port_names(profile.ports_served)
+
+
+def _port_list(ports: Dict[str, dict]) -> List[dict]:
+    """Serialise port buckets (key -> name + provider ids) newest shape."""
+    buckets = sorted(ports.values(), key=lambda bucket: bucket["port_name"])
+    return [
+        {
+            "port_name": bucket["port_name"],
+            "provider_count": len(bucket["provider_ids"]),
+        }
+        for bucket in buckets
+    ]
 
 
 def _group_rows(db: Session, rows: List[Service]) -> List[dict]:
@@ -85,22 +133,24 @@ def _group_rows(db: Session, rows: List[Service]) -> List[dict]:
         if not entry["description"] and svc.description:
             entry["description"] = svc.description
         entry["provider_ids"].add(svc.provider_id)
-        if svc.port_id:
-            entry["ports"][svc.port_id] = entry["ports"].get(svc.port_id, 0) + 1
+        for port_name in _listing_ports(svc):
+            bucket = entry["ports"].setdefault(
+                port_name.lower(), {"port_name": port_name, "provider_ids": set()}
+            )
+            bucket["provider_ids"].add(svc.provider_id)
 
     return list(groups.values())
 
 
 def _serialize(entry: dict, preview: int = 6) -> dict:
-    ports = entry["ports"]
-    port_list = [{"port_name": p, "provider_count": c} for p, c in sorted(ports.items())]
+    port_list = _port_list(entry["ports"])
     return {
         "service_name": entry["service_name"],
         "description": entry["description"],
         "category": entry["category"],
         "subcategory": entry["subcategory"],
         "verified_provider_count": len(entry["provider_ids"]),
-        "ports_covered": len(ports),
+        "ports_covered": len(port_list),
         "ports": port_list,
         "preview_ports": [p["port_name"] for p in port_list[:preview]],
     }
@@ -138,7 +188,7 @@ def _offerings(db: Session, rows: List[Service]) -> List[dict]:
                 "subcategory": svc.subcategory or (sc.name if sc else svc.category) or name,
                 "price_paise": svc.price_paise,
                 "price_note": svc.price_note,
-                # End of the paid 60-day placement this card is running on.
+                # End of the paid placement this card is running on.
                 "expires_at": svc.expires_at,
                 "provider_id": str(svc.provider_id),
                 "profile_id": str(profile.id) if profile is not None else None,
@@ -152,8 +202,8 @@ def _offerings(db: Session, rows: List[Service]) -> List[dict]:
 
         if not entry["description"] and svc.description:
             entry["description"] = svc.description
-        if svc.port_id:
-            entry["ports"][svc.port_id] = entry["ports"].get(svc.port_id, 0) + 1
+        for port_name in _listing_ports(svc):
+            entry["ports"].setdefault(port_name.lower(), port_name)
         # Cheapest published price for this company's version of the service.
         if svc.price_paise is not None and (
             entry["price_paise"] is None or svc.price_paise < entry["price_paise"]
@@ -172,7 +222,10 @@ def _offerings(db: Session, rows: List[Service]) -> List[dict]:
 
 def _serialize_offering(entry: dict, preview: int = 6) -> dict:
     """Card payload: what a buyer needs to judge ONE company's offer."""
-    port_list = [{"port_name": p, "provider_count": c} for p, c in sorted(entry["ports"].items())]
+    port_list = [
+        {"port_name": name, "provider_count": 1}
+        for name in sorted(entry["ports"].values())
+    ]
     return {
         "service_name": entry["service_name"],
         "description": entry["description"],
@@ -215,7 +268,7 @@ def category_groups(
             "description": g["description"],
             "verified_provider_count": len(g["provider_ids"]),
             "ports_covered": len(ports),
-            "ports": sorted(ports.keys()),
+            "ports": sorted(info["port_name"] for info in ports.values()),
         })
         bucket["total_services"] += 1
         bucket["total_verified_providers"] += len(g["provider_ids"])
@@ -251,7 +304,7 @@ def list_services(
         offerings = [g for g in offerings if g["category"].strip().lower() == target]
     if port:
         target = port.strip().lower()
-        offerings = [g for g in offerings if any(p.strip().lower() == target for p in g["ports"])]
+        offerings = [g for g in offerings if target in g["ports"]]
     if search:
         target = search.strip().lower()
         offerings = [
@@ -304,14 +357,14 @@ def service_detail(
             "exists": False,
         }
 
-    port_list = [{"port_name": p, "provider_count": c} for p, c in sorted(match["ports"].items())]
+    port_list = _port_list(match["ports"])
     return {
         "service_name": match["service_name"],
         "description": match["description"],
         "category": match["category"],
         "subcategory": match["subcategory"],
         "verified_provider_count": len(match["provider_ids"]),
-        "ports_covered": len(match["ports"]),
+        "ports_covered": len(port_list),
         "port_coverage": port_list,
         "exists": True,
     }
@@ -333,12 +386,13 @@ def service_availability(
     rows = [
         s for s in _approved_service_rows(db)
         if (s.name or "").strip().lower() == target_name
-        and (s.port_id or "").strip().lower() == target_port
+        and any(p.lower() == target_port for p in _listing_ports(s))
     ]
 
     profiles: Dict[str, Profile] = {}
     for s in rows:
-        profile = db.query(Profile).filter(Profile.user_id == s.provider_id).first()
+        # `provider` is eager-loaded by _approved_service_rows: no query per row.
+        profile = s.provider
         if profile and profile.verification_status == VerificationStatus.verified:
             profiles[str(profile.id)] = profile
 

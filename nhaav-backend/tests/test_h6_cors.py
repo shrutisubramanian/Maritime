@@ -8,10 +8,14 @@ from app.main import app, build_allowed_origins, validate_cors_config
 
 class TestCORSConfiguration:
 
-    def test_cors_includes_dev_origins_by_default(self):
-        from app.main import ALLOWED_ORIGINS
-        assert "http://localhost:5173" in ALLOWED_ORIGINS
-        assert "http://localhost:3000" in ALLOWED_ORIGINS
+    def test_cors_includes_dev_origins_by_default(self, monkeypatch):
+        from app.config import Settings
+
+        monkeypatch.delenv("CORS_ORIGINS", raising=False)
+        origins = Settings().CORS_ORIGINS
+
+        assert "http://localhost:5173" in origins
+        assert "http://localhost:3000" in origins
 
     def test_cors_origins_are_configurable_list(self):
         from app.main import ALLOWED_ORIGINS

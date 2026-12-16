@@ -473,7 +473,13 @@ class PaymentService:
 
     # ------------------------------------------------------- admin decisions
     @staticmethod
-    def approve_payment(db: Session, admin: User, payment_id: uuid.UUID) -> dict:
+    def approve_payment(
+        db: Session,
+        admin: User,
+        payment_id: uuid.UUID,
+        commit: bool = True,
+        allow_unverified_profile: bool = False,
+    ) -> dict:
         """
         APPROVE a submitted payment.
 
@@ -484,10 +490,28 @@ class PaymentService:
 
         Idempotent: approving an already-VERIFIED payment changes nothing —
         no second pack, no duplicate passes, no double extension.
+
+        TWO-STAGE RULE: the account's details must already be approved before a
+        payment is verified (409 ``account_verification_required``). The one
+        exception is ``allow_unverified_profile=True``, used by the combined
+        final approval: the profile decision is then written INSIDE this same
+        transaction, so payment-verified + profile-unverified can never persist.
+
+        ``commit=False`` lets that combined approval own the commit, keeping one
+        atomic unit across both decisions.
         """
         PaymentService._require_admin(admin)
 
-        payment = db.query(Payment).filter(Payment.id == payment_id).first()
+        # FOR UPDATE: two admins approving the same transfer are serialised on
+        # this row. The loser re-reads it as VERIFIED and gets the idempotent
+        # "already processed" answer instead of issuing a second pack, audit row
+        # or notification. (No-op on SQLite, which serialises writers.)
+        payment = (
+            db.query(Payment)
+            .filter(Payment.id == payment_id)
+            .with_for_update()
+            .first()
+        )
         if payment is None:
             raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Payment not found")
 
@@ -502,6 +526,14 @@ class PaymentService:
                 if subscription is not None
                 else None
             )
+            # Recovery path: a record left VERIFIED while its account was never
+            # approved (the old two-commit flow) is repaired here, by the same
+            # admin action, in one transaction.
+            repaired = PaymentService._ensure_profile_verified(
+                db, payment, admin, allow_unverified=True
+            )
+            if repaired and commit:
+                db.commit()
             return PaymentService._decision_payload(
                 payment, subscription, pack, already_processed=True
             )
@@ -543,7 +575,7 @@ class PaymentService:
             else None
         )
         if owner is not None:
-            SubscriptionService.expire_due_subscriptions(db, owner, now)
+            SubscriptionService.expire_due_subscriptions(db, owner, now, commit=False)
 
         # Approving a plan payment issues the purchased passes, so the owner must
         # be a client. A legacy vendor payment already in the queue is refused
@@ -556,6 +588,11 @@ class PaymentService:
         ensure_pass_holder(owner)
 
         try:
+            # Stage 1 must be done: account details approved. The combined
+            # approval asks for the decision to be folded into this transaction.
+            PaymentService._ensure_profile_verified(
+                db, payment, admin, allow_unverified=allow_unverified_profile
+            )
             pack = SubscriptionService.activate_subscription(
                 db, subscription, source="payment", now=now, commit=False
             )
@@ -612,15 +649,71 @@ class PaymentService:
                     dedupe=True,
                 )
 
-            db.commit()
+            if commit:
+                db.commit()
+            else:
+                db.flush()
         except Exception:
             db.rollback()
             raise
 
-        db.refresh(payment)
-        db.refresh(subscription)
-        db.refresh(pack)
+        if commit:
+            db.refresh(payment)
+            db.refresh(subscription)
+            db.refresh(pack)
         return PaymentService._decision_payload(payment, subscription, pack, already_processed=False)
+
+    @staticmethod
+    def _ensure_profile_verified(
+        db: Session, payment: Payment, admin: User, allow_unverified: bool
+    ) -> bool:
+        """Verify the paying ACCOUNT's details in the caller's transaction.
+
+        Returns True when the profile decision was written here. A profile that
+        is not approved yet is refused unless ``allow_unverified`` (the combined
+        final approval) is set. Raises 409 with a code the UI can act on.
+        """
+        from app.models.profile import Profile, VerificationStatus
+        from app.services.profile_service import ProfileService
+
+        if payment.owner_user_id is None:
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "account_details_required",
+                    "message": "This payment has no owning account whose details could be verified.",
+                },
+            )
+
+        profile = (
+            db.query(Profile).filter(Profile.user_id == payment.owner_user_id).first()
+        )
+        if profile is None:
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "account_details_required",
+                    "message": (
+                        "This account has not submitted account details yet. Approve "
+                        "the account details first, then review the payment."
+                    ),
+                },
+            )
+        if profile.verification_status == VerificationStatus.verified:
+            return False
+        if not allow_unverified:
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "account_verification_required",
+                    "message": (
+                        "Approve this account's details first. The payment screenshot "
+                        "is reviewed only after the account details are approved."
+                    ),
+                },
+            )
+        ProfileService.verify_profile(db, profile.id, reviewer=admin, commit=False)
+        return True
 
     @staticmethod
     def reject_payment(

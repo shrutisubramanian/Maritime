@@ -162,7 +162,7 @@ class SupplyListingService:
         listing = db.query(SupplyListing).filter(SupplyListing.id == listing_id).first()
         if not listing:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Listing not found")
-        # Approved AND inside its paid 60-day window; anything else is off the
+        # Approved AND inside its paid window; anything else is off the
         # marketplace (404 to the buyer, still visible to the owner).
         if not listing.is_live:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Listing not found")
@@ -198,7 +198,7 @@ class SupplyListingService:
         availability: Optional[str] = None,
         search: Optional[str] = None,
     ) -> Tuple[List[SupplyListing], int, int, int]:
-        # PAID PLACEMENT: only approved listings whose 60-day paid window is
+        # PAID PLACEMENT: only approved listings whose paid window is
         # still running are browsable.
         from datetime import datetime
 

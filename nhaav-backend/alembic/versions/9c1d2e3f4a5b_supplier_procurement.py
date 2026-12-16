@@ -29,6 +29,12 @@ supply_listing_status_enum = sa.Enum(
 
 
 def upgrade() -> None:
+    # PostgreSQL only creates an enum type implicitly from CREATE TABLE. Adding a
+    # column that uses a NEW enum type needs the type to exist first.
+    bind = op.get_bind()
+    if bind.dialect.name == 'postgresql':
+        request_type_enum.create(bind, checkfirst=True)
+
     with op.batch_alter_table('service_requests', schema=None) as batch_op:
         batch_op.add_column(sa.Column('request_type', request_type_enum, nullable=False, server_default='service'))
         batch_op.add_column(sa.Column('quantity', sa.Integer(), nullable=True, comment='Quantity required (procurement requests)'))
@@ -89,3 +95,10 @@ def downgrade() -> None:
         batch_op.drop_column('specifications')
         batch_op.drop_column('quantity')
         batch_op.drop_column('request_type')
+
+    # PostgreSQL keeps native enum types after their columns are dropped, so a
+    # later base -> head rebuild would collide with the leftover types.
+    bind = op.get_bind()
+    if bind.dialect.name == 'postgresql':
+        supply_listing_status_enum.drop(bind, checkfirst=True)
+        request_type_enum.drop(bind, checkfirst=True)

@@ -37,6 +37,14 @@ _NEW_ENUM = sa.Enum(
 
 
 def upgrade() -> None:
+    bind = op.get_bind()
+    if bind.dialect.name == 'postgresql':
+        # Enum members must be added to the PostgreSQL type itself; see
+        # c3d4e5f6a7b8 for the same pattern.
+        bind.execute(
+            sa.text("ALTER TYPE notificationtype ADD VALUE IF NOT EXISTS 'payment'")
+        )
+        return
     with op.batch_alter_table('notifications', schema=None) as batch_op:
         batch_op.alter_column('type', existing_type=_OLD_ENUM, type_=_NEW_ENUM, nullable=False)
 
@@ -50,5 +58,7 @@ def downgrade() -> None:
             "Cannot downgrade: notifications.type='payment' rows exist. "
             "Delete them first (they are regenerated when a payment decision recurs)."
         )
+    if op.get_bind().dialect.name == 'postgresql':
+        return
     with op.batch_alter_table('notifications', schema=None) as batch_op:
         batch_op.alter_column('type', existing_type=_NEW_ENUM, type_=_OLD_ENUM, nullable=False)

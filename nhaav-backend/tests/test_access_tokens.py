@@ -16,14 +16,18 @@ Captain's final rules covered here:
   * there is NO inactivity/idle timeout anywhere — 6 hours from login is the
     only session duration
 """
+import hashlib
+import os
+import sys
 import threading
 import uuid
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 
 from app.main import app
@@ -40,18 +44,25 @@ from app.services.access_token_service import (
 from app.utils.password import hash_password
 import jwt
 
-SQLALCHEMY_DATABASE_URL = "sqlite:///./test_access_tokens.db"
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL,
-    # timeout: concurrent-login tests write from several threads; SQLite should
-    # wait for the lock instead of failing immediately with "database is locked".
-    connect_args={"check_same_thread": False, "timeout": 30},
-    poolclass=None,
+# The fixed database file this module must never create or modify. Its parent
+# is the backend root, which is the directory pytest runs from.
+LEGACY_DB_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "test_access_tokens.db",
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+# Recorded baseline of the fixed file, read read-only before the change, so any
+# write by a test fails the safety check below.
+LEGACY_DB_SHA256 = "4AE4F208066936DAE4DB2E8978C198EABAB814E1E1DDD6AA7AE33195C62134F6"
+LEGACY_DB_SIZE = 1007616
+LEGACY_DB_MTIME = "08-12-2026 19:46:04"
+
+# Engine and session factory are created fresh per test by the _fresh_db
+# fixture below. The module-level names are rebound before each test body runs,
+# so the existing helpers and test code need no change.
+engine = None
+TestingSessionLocal = None  # type: ignore[assignment]
 
 
-@event.listens_for(engine, "connect")
 def _sqlite_concurrency_pragmas(dbapi_connection, _record):
     """WAL + a busy timeout so concurrent logins wait instead of erroring."""
     cursor = dbapi_connection.cursor()
@@ -60,32 +71,81 @@ def _sqlite_concurrency_pragmas(dbapi_connection, _record):
     cursor.close()
 
 
-def override_get_db():
-    db = TestingSessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
-
-app.dependency_overrides[get_db] = override_get_db
-
-
-@pytest.fixture(scope="module", autouse=True)
-def setup_db():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    yield
-    Base.metadata.drop_all(bind=engine)
-
-
 @pytest.fixture(autouse=True)
-def _pin_app_db():
-    prev = app.dependency_overrides.get(get_db)
-    app.dependency_overrides[get_db] = override_get_db
-    yield
-    if prev is not None:
-        app.dependency_overrides[get_db] = prev
+def _fresh_db(tmp_path):
+    """Isolate each test with a fresh SQLite database inside ``tmp_path``.
+
+    Lifecycle
+    ---------
+    1. A temporary database file (never the fixed ``test_access_tokens.db``) is
+       created with the same SQLite concurrency settings: same-thread access
+       allowed, a 30 second lock timeout, WAL journal mode and a 30 second busy
+       timeout. Concurrent-login tests therefore share one engine inside a test.
+    2. The module globals ``engine`` and ``TestingSessionLocal`` are rebound to
+       it, so existing helpers and test bodies need no change.
+    3. FastAPI's ``get_db`` is overridden to the temporary session factory
+       before any test client makes a request.
+    4. Teardown restores the exact prior state, then disposes the temporary
+       engine last, inside nested try/finally blocks.
+    """
+    _self = sys.modules[__name__]
+
+    # 1. Temporary path (never the fixed legacy database path).
+    db_path = tmp_path / "access_tokens_test.db"
+    assert os.path.abspath(str(db_path)) != os.path.abspath(LEGACY_DB_PATH), (
+        "Fixture must not use the fixed legacy database path"
+    )
+
+    # Exact prior state, restored verbatim in teardown.
+    _previous_engine = getattr(_self, "engine", None)
+    _previous_session_factory = getattr(_self, "TestingSessionLocal", None)
+    _had_override = get_db in app.dependency_overrides
+    _previous_override = app.dependency_overrides.get(get_db)
+
+    _engine = None
+    _session_factory = None
+
+    try:
+        # 2. Fresh engine and session factory with the same SQLite pragmas.
+        _engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False, "timeout": 30},
+        )
+        event.listen(_engine, "connect", _sqlite_concurrency_pragmas)
+        _session_factory = sessionmaker(
+            autocommit=False, autoflush=False, bind=_engine
+        )
+        Base.metadata.create_all(bind=_engine)
+
+        _self.engine = _engine
+        _self.TestingSessionLocal = _session_factory
+
+        # 3. FastAPI dependency override, installed before any client request.
+        def override_get_db():
+            db = _session_factory()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        app.dependency_overrides[get_db] = override_get_db
+
+        yield
+    finally:
+        # 4. Nested try/finally: each restore runs even if an earlier one fails,
+        # and engine disposal is last and unconditional.
+        try:
+            _self.engine = _previous_engine
+            _self.TestingSessionLocal = _previous_session_factory
+        finally:
+            try:
+                if _had_override:
+                    app.dependency_overrides[get_db] = _previous_override
+                else:
+                    app.dependency_overrides.pop(get_db, None)
+            finally:
+                if _engine is not None:
+                    _engine.dispose()
 
 
 def _headers(user: User) -> dict:
@@ -807,3 +867,68 @@ class TestGateAndLegacyBehaviour:
         assert status["access_control_enabled"] is False
         assert status["total_tokens"] == 0
         db.close()
+
+
+# ------------------------------------------------------------ isolation guard
+def test_isolation_uses_tmp_path_never_legacy_db(tmp_path):
+    """Prove the isolation invariants hold for every test.
+
+    1. The active engine points at a file inside the current test's tmp_path and
+       never at the fixed ``test_access_tokens.db``.
+    2. The database starts empty, because the autouse fixture ran first.
+    3. The fixed database file is untouched: its recorded SHA256, size and
+       modification time must still match.
+    4. The FastAPI dependency override resolves to the temporary engine.
+    """
+    _self = sys.modules[__name__]
+
+    # 1. Active engine URL must be under tmp_path, not the legacy path.
+    active_url = str(_self.engine.url)
+    _db_file = Path(active_url.removeprefix("sqlite:///")).resolve()
+    assert os.path.abspath(str(_db_file)) != os.path.abspath(LEGACY_DB_PATH), (
+        f"Engine is using the fixed legacy path: {active_url}"
+    )
+    assert tmp_path.resolve() in _db_file.parents, (
+        f"Engine URL is not under tmp_path: {active_url}"
+    )
+
+    # 2. The fixture ran first, so no table may hold rows.
+    db = _self.TestingSessionLocal()
+    try:
+        for table in Base.metadata.tables:
+            count = db.execute(text(f"SELECT count(*) FROM {table}")).scalar()
+            assert count == 0, f"Expected empty {table}, got {count} rows"
+    finally:
+        db.close()
+
+    # 3. The fixed file must exist and still match its recorded baseline.
+    assert os.path.exists(LEGACY_DB_PATH), "Legacy DB file should still exist (untouched)"
+    with open(LEGACY_DB_PATH, "rb") as _fh:
+        _digest = hashlib.sha256(_fh.read()).hexdigest().upper()
+    assert _digest == LEGACY_DB_SHA256, (
+        f"Legacy DB content changed: {_digest} != {LEGACY_DB_SHA256}"
+    )
+    assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE, (
+        f"Legacy DB size changed: {os.path.getsize(LEGACY_DB_PATH)} != {LEGACY_DB_SIZE}"
+    )
+    # Filesystem mtime has sub-second precision; compare at whole seconds.
+    _mtime = datetime.fromtimestamp(os.path.getmtime(LEGACY_DB_PATH)).strftime(
+        "%d-%m-%Y %H:%M:%S"
+    )
+    assert _mtime == LEGACY_DB_MTIME, (
+        f"Legacy DB modification time changed: {_mtime} != {LEGACY_DB_MTIME}"
+    )
+
+    # 4. The override must resolve to the temporary engine.
+    override_fn = app.dependency_overrides.get(get_db)
+    assert override_fn is not None, "FastAPI get_db override is missing"
+    gen = override_fn()
+    db_from_override = next(gen)
+    try:
+        assert db_from_override.bind.url == _self.engine.url
+    finally:
+        try:
+            next(gen)
+        except StopIteration:
+            pass
+        db_from_override.close()

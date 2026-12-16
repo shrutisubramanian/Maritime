@@ -19,8 +19,11 @@ running. These tests call `_grant_paid_window` to represent the verified
 payment; the fee itself (submission, verification, expiry) is covered by
 tests/test_listing_fees.py.
 """
+import hashlib
+import os
 import uuid
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -48,9 +51,21 @@ from app.services.supply_listing_service import SupplyListingService
 from app.services.quote_service import QuoteService
 from fastapi import HTTPException
 
-SQLALCHEMY_DATABASE_URL = "sqlite:///./test_service_provider_marketplace.db"
-engine = create_engine(SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False})
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+# Module globals are rebound by the isolation fixture below.
+engine = None
+TestingSessionLocal = None
+
+# Temporary database used by this module's isolation fixture.
+TMP_DB_NAME = "test_service_provider_marketplace_test.db"
+_TEMP_DB_PATH = None
+
+# Fixed database this module must never open or modify.
+LEGACY_DB_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "test_service_provider_marketplace.db",
+)
+LEGACY_DB_SHA256 = "B75DF607F0A4A997B809C92118A18310E3159E48CD44F0D219B39396EC8BB339"
+LEGACY_DB_SIZE = 860160
 
 
 def override_get_db():
@@ -61,24 +76,65 @@ def override_get_db():
         db.close()
 
 
-app.dependency_overrides[get_db] = override_get_db
-
-
 @pytest.fixture(scope="module", autouse=True)
-def setup_db():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    yield
-    Base.metadata.drop_all(bind=engine)
+def setup_db(tmp_path_factory):
+    global engine, TestingSessionLocal, _TEMP_DB_PATH
+
+    _MISSING = object()
+    previous_engine = engine
+    previous_session_local = TestingSessionLocal
+    previous_override = app.dependency_overrides.get(get_db, _MISSING)
+
+    temp_engine = None
+    try:
+        db_path = tmp_path_factory.mktemp("service_provider_marketplace") / TMP_DB_NAME
+        _TEMP_DB_PATH = Path(db_path).resolve()
+
+        temp_engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False},
+        )
+        temp_session_local = sessionmaker(
+            autocommit=False, autoflush=False, bind=temp_engine
+        )
+
+        Base.metadata.create_all(bind=temp_engine)
+
+        engine = temp_engine
+        TestingSessionLocal = temp_session_local
+        app.dependency_overrides[get_db] = override_get_db
+
+        yield
+    finally:
+        try:
+            if previous_override is _MISSING:
+                if get_db in app.dependency_overrides:
+                    del app.dependency_overrides[get_db]
+            else:
+                app.dependency_overrides[get_db] = previous_override
+        finally:
+            try:
+                engine = previous_engine
+                TestingSessionLocal = previous_session_local
+            finally:
+                if temp_engine is not None:
+                    temp_engine.dispose()
+                _TEMP_DB_PATH = None
 
 
 @pytest.fixture(autouse=True)
 def _pin_app_db():
-    prev = app.dependency_overrides.get(get_db)
+    _MISSING = object()
+    prev = app.dependency_overrides.get(get_db, _MISSING)
     app.dependency_overrides[get_db] = override_get_db
-    yield
-    if prev is not None:
-        app.dependency_overrides[get_db] = prev
+    try:
+        yield
+    finally:
+        if prev is _MISSING:
+            if get_db in app.dependency_overrides:
+                del app.dependency_overrides[get_db]
+        else:
+            app.dependency_overrides[get_db] = prev
 
 
 def _token(user: User) -> dict:
@@ -496,3 +552,26 @@ class TestEndToEndServiceProviderFlow:
         quotes = api.get(f"/client/requests/{request_id}/quotations", headers=cli_headers)
         assert quotes.status_code == 200, quotes.text
         assert len(quotes.json()) == 1
+
+
+class TestDatabaseIsolation:
+    """The module must run against a temporary database."""
+
+    def test_engine_points_to_temporary_database(self):
+        assert _TEMP_DB_PATH is not None
+        assert str(engine.url) == f"sqlite:///{_TEMP_DB_PATH}"
+        assert str(engine.url) != f"sqlite:///{LEGACY_DB_PATH}"
+
+    def test_session_factory_is_bound_to_temp_engine(self):
+        assert TestingSessionLocal.kw["bind"] is engine
+        assert TestingSessionLocal.kw["autocommit"] is False
+        assert TestingSessionLocal.kw["autoflush"] is False
+
+    def test_legacy_fixed_database_is_unchanged(self):
+        assert os.path.exists(LEGACY_DB_PATH), (
+            f"Legacy DB is missing: {LEGACY_DB_PATH}"
+        )
+        assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE
+        with open(LEGACY_DB_PATH, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest().upper()
+        assert digest == LEGACY_DB_SHA256

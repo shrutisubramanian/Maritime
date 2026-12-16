@@ -8,19 +8,19 @@ from app.models.profile import Profile, VerificationStatus
 from app.models.user import User, UserRole
 
 
-def _session():
+def _session(tmp_path):
     engine = create_engine(
-        "sqlite:///./test_backfill_profiles.db", connect_args={"check_same_thread": False}
+        f"sqlite:///{tmp_path / 'backfill_profiles_test.db'}",
+        connect_args={"check_same_thread": False},
     )
-    # Each test starts from an empty schema: the file is shared across this
-    # module, so leftover rows would collide on the unique email index.
-    Base.metadata.drop_all(bind=engine)
+    # Each test gets its own fresh temporary database: the schema is created
+    # here, so there are no leftover rows and no drop_all is needed.
     Base.metadata.create_all(bind=engine)
-    return sessionmaker(autocommit=False, autoflush=False, bind=engine)()
+    return engine, sessionmaker(autocommit=False, autoflush=False, bind=engine)()
 
 
-def test_backfill_creates_only_missing_profiles():
-    db = _session()
+def test_backfill_creates_only_missing_profiles(tmp_path):
+    engine, db = _session(tmp_path)
     try:
         profiled = User(email="has@example.com", password_hash="x", role=UserRole.client)
         orphan_client = User(email="orphan@example.com", password_hash="x", role=UserRole.client)
@@ -48,11 +48,14 @@ def test_backfill_creates_only_missing_profiles():
         assert again["created"] == []
         assert db.query(Profile).count() == 3
     finally:
-        db.close()
+        try:
+            db.close()
+        finally:
+            engine.dispose()
 
 
-def test_backfill_dry_run_writes_nothing():
-    db = _session()
+def test_backfill_dry_run_writes_nothing(tmp_path):
+    engine, db = _session(tmp_path)
     try:
         db.add(User(email="dry@example.com", password_hash="x", role=UserRole.client))
         db.commit()
@@ -62,4 +65,7 @@ def test_backfill_dry_run_writes_nothing():
         assert summary["created"] == ["dry@example.com"]
         assert db.query(Profile).count() == 0
     finally:
-        db.close()
+        try:
+            db.close()
+        finally:
+            engine.dispose()

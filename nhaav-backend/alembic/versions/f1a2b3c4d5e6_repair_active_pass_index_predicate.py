@@ -56,7 +56,51 @@ def _create(name: str, column: str, predicate: str) -> None:
 
 
 def upgrade() -> None:
-    # 1. One ACTIVE row per account before the constraint exists.
+    conn = op.get_bind()
+
+    # 0. Validate the model invariant before touching any row: an ACTIVE pass
+    # must have a non-NULL owner and holder, and they must be the same account.
+    # NULL or mismatched rows are never silently repaired or reassigned.
+    access_tokens = sa.table(
+        "access_tokens",
+        sa.column("id"),
+        sa.column("owner_user_id"),
+        sa.column("current_user_id"),
+        sa.column("status", sa.String()),
+    )
+    active_rows = conn.execute(
+        sa.select(
+            access_tokens.c.id,
+            access_tokens.c.owner_user_id,
+            access_tokens.c.current_user_id,
+        ).where(access_tokens.c.status == "active")
+    ).mappings().all()
+
+    invalid_rows = [
+        row
+        for row in active_rows
+        if row["owner_user_id"] is None
+        or row["current_user_id"] is None
+        or str(row["owner_user_id"]) != str(row["current_user_id"])
+    ]
+    if invalid_rows:
+        examples = "; ".join(
+            f"id={row['id']} owner={row['owner_user_id']} holder={row['current_user_id']}"
+            for row in invalid_rows[:5]
+        )
+        raise RuntimeError(
+            "Migration f1a2b3c4d5e6 refused: "
+            f"{len(invalid_rows)} ACTIVE access-token row(s) violate the "
+            "owner/holder invariant (owner_user_id and current_user_id must both "
+            "be non-NULL and equal). Examples: "
+            f"{examples}. Repair or remove these rows manually, then retry."
+        )
+
+    # 1. Consume duplicate ACTIVE rows for one account, keeping one row per
+    #    account. Both partial unique indexes are covered because valid ACTIVE
+    #    rows have owner_user_id == current_user_id. The tie-breaker is expiry
+    #    (latest first), then activation (latest first), then the record id
+    #    (ascending) for a stable, deterministic choice.
     op.execute(
         sa.text(
             """
@@ -68,11 +112,15 @@ def upgrade() -> None:
                        SELECT id,
                               ROW_NUMBER() OVER (
                                   PARTITION BY owner_user_id
-                                  ORDER BY expires_at DESC, activated_at DESC
+                                  ORDER BY
+                                      CASE WHEN expires_at IS NULL THEN 0 ELSE 1 END DESC,
+                                      expires_at DESC,
+                                      CASE WHEN activated_at IS NULL THEN 0 ELSE 1 END DESC,
+                                      activated_at DESC,
+                                      id ASC
                               ) AS rank
                          FROM access_tokens
                         WHERE status = 'active'
-                          AND owner_user_id IS NOT NULL
                    ) ranked
                     WHERE ranked.rank > 1
              )

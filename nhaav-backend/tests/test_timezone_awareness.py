@@ -11,8 +11,11 @@ These tests deliberately feed AWARE datetimes into the paths that do Python-side
 comparison or arithmetic, and also assert the naive (local SQLite) behaviour is
 unchanged.
 """
+import hashlib
+import os
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine
@@ -29,19 +32,57 @@ from app.services.listing_fee_service import ListingFeeService
 from app.services.subscription_service import SubscriptionService
 from app.utils.timezone import as_utc
 
-SQLALCHEMY_DATABASE_URL = "sqlite:///./test_timezone_awareness.db"
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False}
+# Module globals are rebound by the isolation fixture below.
+engine = None
+TestingSessionLocal = None
+
+# Temporary database used by this module's isolation fixture.
+TMP_DB_NAME = "test_timezone_awareness_test.db"
+_TEMP_DB_PATH = None
+
+# Fixed database this module must never open or modify.
+LEGACY_DB_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "test_timezone_awareness.db",
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+LEGACY_DB_SHA256 = "4394F02DB14594AAD11191B19473C19ED31BD4058BE949B8FD46D3C9D3AEF183"
+LEGACY_DB_SIZE = 843776
 
 
 @pytest.fixture(scope="module", autouse=True)
-def _schema():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    yield
-    Base.metadata.drop_all(bind=engine)
+def setup_db(tmp_path_factory):
+    global engine, TestingSessionLocal, _TEMP_DB_PATH
+
+    previous_engine = engine
+    previous_session_local = TestingSessionLocal
+
+    temp_engine = None
+    try:
+        db_path = tmp_path_factory.mktemp("timezone_awareness") / TMP_DB_NAME
+        _TEMP_DB_PATH = Path(db_path).resolve()
+
+        temp_engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False},
+        )
+        temp_session_local = sessionmaker(
+            autocommit=False, autoflush=False, bind=temp_engine
+        )
+
+        Base.metadata.create_all(bind=temp_engine)
+
+        engine = temp_engine
+        TestingSessionLocal = temp_session_local
+
+        yield
+    finally:
+        try:
+            engine = previous_engine
+            TestingSessionLocal = previous_session_local
+        finally:
+            if temp_engine is not None:
+                temp_engine.dispose()
+            _TEMP_DB_PATH = None
 
 
 @pytest.fixture()
@@ -220,3 +261,30 @@ def test_listing_fee_visibility_accepts_timezone_aware_window():
     assert ListingFeeService.is_live(live) is True
     assert ListingFeeService.is_live(live, now=datetime.now(timezone.utc)) is True
     assert ListingFeeService.is_live(expired) is False
+
+
+class TestDatabaseIsolation:
+    """The module must run against a temporary database."""
+
+    def test_engine_points_to_temporary_database(self):
+        assert _TEMP_DB_PATH is not None
+        active = Path(engine.url.database).resolve()
+        assert active == _TEMP_DB_PATH
+        assert active != Path(LEGACY_DB_PATH).resolve()
+
+    def test_session_factory_is_bound_to_temp_engine(self):
+        assert TestingSessionLocal.kw["bind"] is engine
+        assert TestingSessionLocal.kw["autocommit"] is False
+        assert TestingSessionLocal.kw["autoflush"] is False
+
+    def test_legacy_fixed_database_is_unchanged(self):
+        assert os.path.exists(LEGACY_DB_PATH), (
+            f"Legacy DB is missing: {LEGACY_DB_PATH}"
+        )
+        assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE
+        with open(LEGACY_DB_PATH, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest().upper()
+        assert digest == LEGACY_DB_SHA256
+        # No journal side files may appear beside the legacy database.
+        assert not os.path.exists(LEGACY_DB_PATH + "-wal")
+        assert not os.path.exists(LEGACY_DB_PATH + "-shm")

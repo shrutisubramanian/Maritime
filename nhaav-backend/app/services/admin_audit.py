@@ -33,6 +33,9 @@ from app.models.user import User
 
 ENTITY_PROFILE = "profile"
 ENTITY_DOCUMENT = "document"
+#: One identity's verification request (Implementation 2B). ``entity_id`` is the
+#: ``identity_verifications`` row, which belongs to exactly one company identity.
+ENTITY_IDENTITY_VERIFICATION = "identity_verification"
 ENTITY_VISIBILITY = "profile_visibility"
 ENTITY_LISTING_FEE = "listing_fee"
 
@@ -40,6 +43,14 @@ ENTITY_LISTING_FEE = "listing_fee"
 ACTION_APPROVED = "approved"
 ACTION_REJECTED = "rejected"
 ACTION_UNDER_REVIEW = "under_review"
+#: A reviewer asked for more evidence. Identities' verification has its own state
+#: for this, so the audit trail distinguishes it from a plain "under review"
+#: (``ACTION_UNDER_REVIEW``). Existing rows are untouched — this only adds a
+#: value new decisions can use.
+ACTION_RESUBMISSION_REQUIRED = "resubmission_required"
+#: The ACCOUNT corrected rejected details and put itself back in the queue. This
+#: is a user action, never an approval: the verdict is still the reviewer's.
+ACTION_RESUBMITTED = "resubmitted"
 
 
 def record_decision(

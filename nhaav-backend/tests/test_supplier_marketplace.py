@@ -8,8 +8,11 @@ Covers the two-ecosystem model:
 Verifies request typing, the supply listing lifecycle + ownership, deterministic
 matching, notification fan-out/isolation, and type-aware quote authorization.
 """
+import hashlib
+import os
 import uuid
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -37,9 +40,21 @@ from app.services.supply_listing_service import SupplyListingService
 from app.services.quote_service import QuoteService
 from fastapi import HTTPException
 
-SQLALCHEMY_DATABASE_URL = "sqlite:///./test_supplier_marketplace.db"
-engine = create_engine(SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False})
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+# Module globals are rebound by the isolation fixture below.
+engine = None
+TestingSessionLocal = None
+
+# Temporary database used by this module's isolation fixture.
+TMP_DB_NAME = "test_supplier_marketplace_test.db"
+_TEMP_DB_PATH = None
+
+# Fixed database this module must never open or modify.
+LEGACY_DB_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "test_supplier_marketplace.db",
+)
+LEGACY_DB_SHA256 = "9D877B073016D9CD140926DDEBE47F7BFAAC9A1F4C7A68B7ECE231112AC1A086"
+LEGACY_DB_SIZE = 876544
 
 
 def override_get_db():
@@ -50,15 +65,50 @@ def override_get_db():
         db.close()
 
 
-app.dependency_overrides[get_db] = override_get_db
-
-
 @pytest.fixture(scope="module", autouse=True)
-def setup_db():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    yield
-    Base.metadata.drop_all(bind=engine)
+def setup_db(tmp_path_factory):
+    global engine, TestingSessionLocal, _TEMP_DB_PATH
+
+    _MISSING = object()
+    previous_engine = engine
+    previous_session_local = TestingSessionLocal
+    previous_override = app.dependency_overrides.get(get_db, _MISSING)
+
+    temp_engine = None
+    try:
+        db_path = tmp_path_factory.mktemp("supplier_marketplace") / TMP_DB_NAME
+        _TEMP_DB_PATH = Path(db_path).resolve()
+
+        temp_engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False},
+        )
+        temp_session_local = sessionmaker(
+            autocommit=False, autoflush=False, bind=temp_engine
+        )
+
+        Base.metadata.create_all(bind=temp_engine)
+
+        engine = temp_engine
+        TestingSessionLocal = temp_session_local
+        app.dependency_overrides[get_db] = override_get_db
+
+        yield
+    finally:
+        try:
+            if previous_override is _MISSING:
+                if get_db in app.dependency_overrides:
+                    del app.dependency_overrides[get_db]
+            else:
+                app.dependency_overrides[get_db] = previous_override
+        finally:
+            try:
+                engine = previous_engine
+                TestingSessionLocal = previous_session_local
+            finally:
+                if temp_engine is not None:
+                    temp_engine.dispose()
+                _TEMP_DB_PATH = None
 
 
 @pytest.fixture(autouse=True)
@@ -66,11 +116,17 @@ def _pin_app_db():
     # The app is a single global; other test modules also override get_db at
     # import time. Pin (and restore) this module's DB around each test so
     # results do not depend on collection order.
-    prev = app.dependency_overrides.get(get_db)
+    _MISSING = object()
+    prev = app.dependency_overrides.get(get_db, _MISSING)
     app.dependency_overrides[get_db] = override_get_db
-    yield
-    if prev is not None:
-        app.dependency_overrides[get_db] = prev
+    try:
+        yield
+    finally:
+        if prev is _MISSING:
+            if get_db in app.dependency_overrides:
+                del app.dependency_overrides[get_db]
+        else:
+            app.dependency_overrides[get_db] = prev
 
 
 def _token(user: User) -> dict:
@@ -492,7 +548,8 @@ class TestEndToEndProcurementFlow:
         )
         assert submitted.status_code == 201, submitted.text
         fee_id = submitted.json()["id"]
-        assert submitted.json()["amount_paise"] == 100_000
+        assert submitted.json()["base_amount_paise"] == 100_000
+        assert submitted.json()["amount_paise"] == 118_000    # ₹1,000 + 18% GST
 
         verified = api.post(f"/admin/listing-fees/{fee_id}/approve", headers=adm_headers)
         assert verified.status_code == 200, verified.text
@@ -532,3 +589,30 @@ class TestEndToEndProcurementFlow:
         quotes = api.get(f"/client/requests/{request_id}/quotations", headers=cli_headers)
         assert quotes.status_code == 200, quotes.text
         assert len(quotes.json()) == 1
+
+
+class TestDatabaseIsolation:
+    """The module must run against a temporary database."""
+
+    def test_engine_points_to_temporary_database(self):
+        assert _TEMP_DB_PATH is not None
+        active = Path(engine.url.database).resolve()
+        assert active == _TEMP_DB_PATH
+        assert active != Path(LEGACY_DB_PATH).resolve()
+
+    def test_session_factory_is_bound_to_temp_engine(self):
+        assert TestingSessionLocal.kw["bind"] is engine
+        assert TestingSessionLocal.kw["autocommit"] is False
+        assert TestingSessionLocal.kw["autoflush"] is False
+
+    def test_legacy_fixed_database_is_unchanged(self):
+        assert os.path.exists(LEGACY_DB_PATH), (
+            f"Legacy DB is missing: {LEGACY_DB_PATH}"
+        )
+        assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE
+        with open(LEGACY_DB_PATH, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest().upper()
+        assert digest == LEGACY_DB_SHA256
+        # No journal side files may appear beside the legacy database.
+        assert not os.path.exists(LEGACY_DB_PATH + "-wal")
+        assert not os.path.exists(LEGACY_DB_PATH + "-shm")

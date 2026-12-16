@@ -19,10 +19,14 @@ Covers the Phase 7 matrix:
 Storage backends are the local filesystem (temp dir) and a mocked S3 client —
 tests never touch a real production bucket.
 """
+import hashlib
 import io
+import os
 import threading
 import uuid
+from contextlib import ExitStack
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import docx
@@ -48,9 +52,21 @@ from app.services.storage_service import (
     validate_upload,
 )
 
-SQLALCHEMY_DATABASE_URL = "sqlite:///./test_storage_h3.db"
-engine = create_engine(SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False})
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+# Module globals are rebound by the isolation fixture below.
+engine = None
+TestingSessionLocal = None
+
+# Temporary database used by this module's isolation fixture.
+TMP_DB_NAME = "test_storage_h3_test.db"
+_TEMP_DB_PATH = None
+
+# Fixed database this module must never open or modify.
+LEGACY_DB_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "test_storage_h3.db",
+)
+LEGACY_DB_SHA256 = "D9030A9B966E50678C39C3C2EDF4F191DDA96D37CE3BB9CCB24FF4BD87A9BCD1"
+LEGACY_DB_SIZE = 856064
 
 
 def override_get_db():
@@ -63,28 +79,80 @@ def override_get_db():
 
 @pytest.fixture(scope="module", autouse=True)
 def setup_db(tmp_path_factory):
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    app.dependency_overrides[get_db] = override_get_db
+    global engine, TestingSessionLocal, _TEMP_DB_PATH
+
+    _MISSING = object()
+    previous_engine = engine
+    previous_session_local = TestingSessionLocal
+    previous_override = app.dependency_overrides.get(get_db, _MISSING)
+
+    temp_engine = None
     # Point the local storage backend at an isolated temp dir for this module.
     storage_root = tmp_path_factory.mktemp("h3_uploads")
-    # This module exercises storage, not rate limiting: the per-hour upload
-    # budget would otherwise run out partway through the suite (it uploads far
-    # more documents than a human account would).
-    # Each module holds its OWN reference to the settings singleton, and a
-    # reload in another test module can rebind app.config.settings — so patch
-    # the object each consumer actually reads.
-    from app.services import document_service as document_service_module
-    from app.services import rate_limit_service
+    patch_stack = ExitStack()
+    try:
+        db_path = tmp_path_factory.mktemp("storage_h3") / TMP_DB_NAME
+        _TEMP_DB_PATH = Path(db_path).resolve()
 
-    with patch.object(storage_service.settings, "UPLOAD_DIR", str(storage_root)), \
-         patch.object(storage_service.settings, "STORAGE_BACKEND", "local"), \
-         patch.object(document_service_module.settings, "MAX_UPLOAD_SIZE_MB", 1), \
-         patch.object(rate_limit_service.RateLimitService, "check", return_value=0):
+        temp_engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False},
+        )
+        temp_session_local = sessionmaker(
+            autocommit=False, autoflush=False, bind=temp_engine
+        )
+
+        Base.metadata.create_all(bind=temp_engine)
+
+        engine = temp_engine
+        TestingSessionLocal = temp_session_local
+        app.dependency_overrides[get_db] = override_get_db
+
+        # This module exercises storage, not rate limiting: the per-hour upload
+        # budget would otherwise run out partway through the suite (it uploads far
+        # more documents than a human account would).
+        # Each module holds its OWN reference to the settings singleton, and a
+        # reload in another test module can rebind app.config.settings — so patch
+        # the object each consumer actually reads.
+        from app.services import document_service as document_service_module
+        from app.services import rate_limit_service
+
+        patch_stack.enter_context(
+            patch.object(storage_service.settings, "UPLOAD_DIR", str(storage_root))
+        )
+        patch_stack.enter_context(
+            patch.object(storage_service.settings, "STORAGE_BACKEND", "local")
+        )
+        patch_stack.enter_context(
+            patch.object(document_service_module.settings, "MAX_UPLOAD_SIZE_MB", 1)
+        )
+        patch_stack.enter_context(
+            patch.object(rate_limit_service.RateLimitService, "check", return_value=0)
+        )
+
         storage_service.reset_storage_backend_cache()
         yield
-    storage_service.reset_storage_backend_cache()
-    app.dependency_overrides.pop(get_db, None)
+    finally:
+        try:
+            patch_stack.close()
+        finally:
+            try:
+                storage_service.reset_storage_backend_cache()
+            finally:
+                try:
+                    if previous_override is _MISSING:
+                        if get_db in app.dependency_overrides:
+                            del app.dependency_overrides[get_db]
+                    else:
+                        app.dependency_overrides[get_db] = previous_override
+                finally:
+                    try:
+                        engine = previous_engine
+                        TestingSessionLocal = previous_session_local
+                    finally:
+                        if temp_engine is not None:
+                            temp_engine.dispose()
+                        _TEMP_DB_PATH = None
 
 
 client = TestClient(app)
@@ -555,10 +623,11 @@ def test_h3_s3_backend_requires_configuration():
         "DATABASE_URL": "postgresql+psycopg2://u:p@localhost/db",
         "JWT_SECRET": "x",
         "STORAGE_BACKEND": "s3",
+        "ENVIRONMENT": "development",
         # S3_BUCKET / S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY deliberately unset
     }
     clean = {k: v for k, v in __import__("os").environ.items() if not k.startswith("S3_")}
-    with patch.dict("os.environ", {**clean, **env}, clear=False):
+    with patch.dict("os.environ", env, clear=True):
         with pytest.raises(ValueError, match="S3_BUCKET"):
             Settings()
 
@@ -592,3 +661,33 @@ def test_h3_media_types_are_safe():
     assert media_type_for(".docx") == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     assert media_type_for(".jpeg") == "image/jpeg"
     assert media_type_for(".weird") == "application/octet-stream"
+
+
+class TestDatabaseIsolation:
+    """The module must run against a temporary database."""
+
+    def test_engine_points_to_temporary_database(self):
+        assert _TEMP_DB_PATH is not None
+        assert str(engine.url) == f"sqlite:///{_TEMP_DB_PATH}"
+        assert str(engine.url) != f"sqlite:///{LEGACY_DB_PATH}"
+
+    def test_session_factory_is_bound_to_temp_engine(self):
+        assert TestingSessionLocal.kw["bind"] is engine
+        assert TestingSessionLocal.kw["autocommit"] is False
+        assert TestingSessionLocal.kw["autoflush"] is False
+
+    def test_db_session_helper_uses_the_temp_engine(self):
+        db = _db_session()
+        try:
+            assert db.get_bind() is engine
+        finally:
+            db.close()
+
+    def test_legacy_fixed_database_is_unchanged(self):
+        assert os.path.exists(LEGACY_DB_PATH), (
+            f"Legacy DB is missing: {LEGACY_DB_PATH}"
+        )
+        assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE
+        with open(LEGACY_DB_PATH, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest().upper()
+        assert digest == LEGACY_DB_SHA256

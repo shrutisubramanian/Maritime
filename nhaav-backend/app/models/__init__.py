@@ -25,3 +25,9 @@ from .port import Port
 from .vendor_category import VendorCategory, VendorSubcategory, ProfileSubcategory, VendorType
 from .profile_visibility import ProfileVisibility, ProfileVisibilityPlan, ProfileVisibilityStatus
 from .bank_credit import BankCredit, BankCreditClaimType, BankCreditStatus
+from .company_identity import CompanyIdentity, IdentityOrigin, IdentityStatus
+from .identity_verification import (
+    IdentityVerification,
+    IdentityVerificationDocument,
+    IdentityVerificationState,
+)

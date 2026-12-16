@@ -143,7 +143,7 @@ class ModerationService:
 
         # PAID PLACEMENT. Approval is only the content half of going live: the
         # listing also needs a verified ₹1,000 fee. If one is already verified
-        # the 60-day window starts now; otherwise the listing stays approved but
+        # the paid placement window starts now; otherwise the listing stays approved but
         # hidden until the owner pays (see ListingFeeService).
         live_now = False
         if new_status == "approved":

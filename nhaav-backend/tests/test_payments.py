@@ -7,9 +7,12 @@ organization isolation, receipt privacy, role-based approval denial, status
 forging attempts, UTR duplication, upload validation and audit/notification
 fan-out.
 """
+import hashlib
 import os
+import sys
 import uuid
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,7 +23,7 @@ from app.main import app
 from app.database import Base, get_db
 from app.config import settings
 from app.models.user import User, UserRole
-from app.models.profile import Profile
+from app.models.profile import Profile, VerificationStatus
 from app.models.access_token import AccessPack, AccessToken, AccessTokenStatus, Organization
 from app.models.subscription import Subscription, SubscriptionStatus
 from app.models.payment import Payment, PaymentStatus
@@ -30,17 +33,32 @@ from app.services.subscription_service import SubscriptionService
 from app.utils.password import hash_password
 import jwt
 import app.services.payment_service as payment_service_module
-
-SQLALCHEMY_DATABASE_URL = "sqlite:///./test_payments.db"
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL,
-    connect_args={"check_same_thread": False},
-    poolclass=None,
+import app.services.storage_service as storage_service_module
+from app.services.storage_service import (
+    LocalStorageBackend,
+    get_storage_backend,
+    reset_storage_backend_cache,
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+# The fixed database file this module must never create or modify. Its parent
+# is the backend root, which is the directory pytest runs from.
+LEGACY_DB_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "test_payments.db",
+)
+# Recorded baseline of the fixed file, read read-only before the change, so any
+# write by a test fails the safety check below.
+LEGACY_DB_SHA256 = "8C362AFB5B1CBC9D31EAA95F3AC512C0BB8C56CDB0F73FA750CCA2337F0ADBA6"
+LEGACY_DB_SIZE = 1404928
+LEGACY_DB_MTIME = "2026-12-08 19:46:04"
+
+# Engine and session factory are created fresh per test by the _fresh_db
+# fixture below. The module-level names are rebound before each test body runs,
+# so the existing helpers and test code need no change.
+engine = None
+TestingSessionLocal = None  # type: ignore[assignment]
 
 
-@event.listens_for(engine, "connect")
 def _sqlite_concurrency_pragmas(dbapi_connection, _record):
     """WAL + a busy timeout so concurrent writers wait instead of erroring."""
     cursor = dbapi_connection.cursor()
@@ -49,43 +67,99 @@ def _sqlite_concurrency_pragmas(dbapi_connection, _record):
     cursor.close()
 
 
-def override_get_db():
-    db = TestingSessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
-
-app.dependency_overrides[get_db] = override_get_db
-
-
-@pytest.fixture(scope="module", autouse=True)
-def setup_db():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    yield
-    # Remove receipt files created by this module, then drop the schema.
-    db = TestingSessionLocal()
-    try:
-        for payment in db.query(Payment).all():
-            try:
-                if payment.receipt_path and os.path.exists(payment.receipt_path):
-                    os.remove(payment.receipt_path)
-            except OSError:
-                pass
-    finally:
-        db.close()
-    Base.metadata.drop_all(bind=engine)
-
-
 @pytest.fixture(autouse=True)
-def _pin_app_db():
-    prev = app.dependency_overrides.get(get_db)
-    app.dependency_overrides[get_db] = override_get_db
-    yield
-    if prev is not None:
-        app.dependency_overrides[get_db] = prev
+def _fresh_db(tmp_path):
+    """Isolate each test: a temporary database and temporary receipt storage.
+
+    Lifecycle
+    ---------
+    1. A fresh SQLite file inside ``tmp_path`` is created (never the fixed
+       ``test_payments.db``), with the WAL and busy-timeout pragmas attached.
+    2. The module globals ``engine`` and ``TestingSessionLocal`` are rebound to
+       it, so existing helpers and test bodies need no change.
+    3. Receipt storage is forced to a local backend rooted inside ``tmp_path``.
+    4. FastAPI's ``get_db`` is overridden to the temporary session factory
+       before any test client makes a request.
+    5. Teardown restores every prior value exactly, then disposes the
+       temporary engine last, inside nested try/finally blocks.
+    """
+    _self = sys.modules[__name__]
+
+    # 1. Temporary paths (never the fixed legacy database path).
+    db_path = tmp_path / "payments_test.db"
+    upload_dir = tmp_path / "uploads"
+    assert os.path.abspath(str(db_path)) != os.path.abspath(LEGACY_DB_PATH), (
+        "Fixture must not use the fixed legacy database path"
+    )
+
+    # Exact prior state, restored verbatim in teardown.
+    _previous_engine = getattr(_self, "engine", None)
+    _previous_session_factory = getattr(_self, "TestingSessionLocal", None)
+    _had_override = get_db in app.dependency_overrides
+    _previous_override = app.dependency_overrides.get(get_db)
+    _previous_storage_backend = settings.STORAGE_BACKEND
+    _previous_upload_dir = settings.UPLOAD_DIR
+    _previous_backend_object = storage_service_module._backend
+
+    _engine = None
+    _session_factory = None
+
+    try:
+        # 2. Fresh engine and session factory, with the same SQLite pragmas.
+        _engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False, "timeout": 30},
+        )
+        event.listen(_engine, "connect", _sqlite_concurrency_pragmas)
+        _session_factory = sessionmaker(
+            autocommit=False, autoflush=False, bind=_engine
+        )
+        Base.metadata.create_all(bind=_engine)
+
+        _self.engine = _engine
+        _self.TestingSessionLocal = _session_factory
+
+        # 3. Receipts go to a local backend rooted in this test's tmp_path.
+        settings.STORAGE_BACKEND = "local"
+        settings.UPLOAD_DIR = str(upload_dir)
+        reset_storage_backend_cache()
+        _backend = get_storage_backend()
+        assert isinstance(_backend, LocalStorageBackend), (
+            f"Test storage backend must be local, got {type(_backend).__name__}"
+        )
+
+        # 4. FastAPI dependency override, installed before any client request.
+        def override_get_db():
+            db = _session_factory()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        app.dependency_overrides[get_db] = override_get_db
+
+        yield
+    finally:
+        # 5. Nested try/finally: each restore runs even if an earlier one
+        # fails, and engine disposal is last and unconditional.
+        try:
+            _self.engine = _previous_engine
+            _self.TestingSessionLocal = _previous_session_factory
+        finally:
+            try:
+                settings.STORAGE_BACKEND = _previous_storage_backend
+                settings.UPLOAD_DIR = _previous_upload_dir
+                # Put the exact prior backend object back, not None.
+                storage_service_module._backend = _previous_backend_object
+            finally:
+                try:
+                    if _had_override:
+                        app.dependency_overrides[get_db] = _previous_override
+                    else:
+                        app.dependency_overrides.pop(get_db, None)
+                finally:
+                    if _engine is not None:
+                        _engine.dispose()
 
 
 # --------------------------------------------------------------------- helpers
@@ -115,10 +189,26 @@ def _user(db, email, org, role=UserRole.client) -> User:
     db.add(user)
     db.commit()
     db.refresh(user)
+    # Stage 1 (account details) is approved: a payment can only be verified for
+    # an account the admin has already cleared. The two-stage rules themselves
+    # are covered in tests/test_v1_verification_workflow.py.
     if org is not None:
-        db.add(Profile(user_id=user.id, company_name=org.name, organization_id=org.id))
+        db.add(
+            Profile(
+                user_id=user.id,
+                company_name=org.name,
+                organization_id=org.id,
+                verification_status=VerificationStatus.verified,
+            )
+        )
     else:
-        db.add(Profile(user_id=user.id, company_name="Nhaav Platform"))
+        db.add(
+            Profile(
+                user_id=user.id,
+                company_name="Nhaav Platform",
+                verification_status=VerificationStatus.verified,
+            )
+        )
     db.commit()
     return user
 
@@ -1292,3 +1382,58 @@ class TestExpiredAccountRenewal:
         # A's own list contains exactly its own payment.
         a_ids = [p["id"] for p in client.get("/payments/my", headers=a_headers).json()["data"]]
         assert a_ids == [a_payment_id]
+
+
+# ------------------------------------------------- isolation safety check
+def test_isolation_uses_tmp_path_never_legacy_db(tmp_path):
+    """Prove the isolation invariants hold for every test.
+
+    1. The active engine points at a file inside pytest tmp_path, never at
+       the fixed ``test_payments.db``.
+    2. Receipt storage is the local backend, rooted inside tmp_path -- never
+       S3 and never the normal uploads directory.
+    3. The fixed database file keeps its recorded SHA256, size and
+       modification time when it exists.
+    """
+    _self = sys.modules[__name__]
+
+    # 1. Active engine database file.
+    active_url = str(_self.engine.url)
+    assert active_url.startswith("sqlite:///"), f"Unexpected engine URL: {active_url}"
+    db_file = Path(active_url.removeprefix("sqlite:///")).resolve()
+    assert db_file != Path(LEGACY_DB_PATH).resolve(), (
+        f"Engine is using the fixed legacy path: {active_url}"
+    )
+    assert tmp_path.resolve() in db_file.parents, (
+        f"Engine URL is not under tmp_path: {active_url}"
+    )
+
+    # 2. Storage backend must be local and rooted inside tmp_path.
+    assert settings.STORAGE_BACKEND == "local"
+    backend = get_storage_backend()
+    assert isinstance(backend, LocalStorageBackend), (
+        f"Storage backend is not local: {type(backend).__name__}"
+    )
+    storage_root = Path(backend._root()).resolve()
+    assert (
+        storage_root == tmp_path.resolve()
+        or tmp_path.resolve() in storage_root.parents
+    ), f"Storage root is not under tmp_path: {storage_root}"
+    assert storage_root == Path(settings.UPLOAD_DIR).resolve()
+
+    # 3. The protected legacy file must be untouched when it exists.
+    if os.path.exists(LEGACY_DB_PATH):
+        with open(LEGACY_DB_PATH, "rb") as _fh:
+            _digest = hashlib.sha256(_fh.read()).hexdigest().upper()
+        assert _digest == LEGACY_DB_SHA256, (
+            f"Legacy DB content changed: {_digest} != {LEGACY_DB_SHA256}"
+        )
+        assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE, (
+            f"Legacy DB size changed: {os.path.getsize(LEGACY_DB_PATH)} != {LEGACY_DB_SIZE}"
+        )
+        _mtime = datetime.fromtimestamp(
+            os.path.getmtime(LEGACY_DB_PATH)
+        ).strftime("%Y-%m-%d %H:%M:%S")
+        assert _mtime == LEGACY_DB_MTIME, (
+            f"Legacy DB modification time changed: {_mtime} != {LEGACY_DB_MTIME}"
+        )

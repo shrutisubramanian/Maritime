@@ -1,6 +1,11 @@
 # pyrefly: ignore [missing-import]
 """H5 - Notification Delivery Tests"""
-import uuid, pytest
+import hashlib
+import os
+import uuid
+from pathlib import Path
+
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from app.main import app
@@ -16,24 +21,83 @@ from app.services.review_service import ReviewService
 from app.schemas.quote import QuoteCreate
 from app.schemas.review import ReviewCreate
 
-SQLALCHEMY_DATABASE_URL = "sqlite:///./test_h5_notif.db"
-engine = create_engine(SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False})
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+# The database is a temporary file under pytest's tmp_path_factory. The engine
+# and the session factory are bound to it inside setup_db, so no engine exists
+# at import time and the protected ./test_h5_notif.db file is never opened,
+# changed or deleted.
+TMP_DB_NAME = "test_h5_notif_test.db"
+engine = None  # type: ignore[assignment]
+TestingSessionLocal = None  # type: ignore[assignment]
+_TEMP_DB_PATH = None
+
+# The fixed database file this module must never create or modify. Its parent is
+# the backend root, which is the directory pytest runs from.
+LEGACY_DB_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "test_h5_notif.db",
+)
+# Recorded baseline of the fixed file, read read-only before the change, so any
+# write by a test fails the safety check in TestDatabaseIsolation.
+LEGACY_DB_SHA256 = "F9E3BD95836830DDDB60310AA3430222C25AFB4A228B730874376BF3060072C1"
+LEGACY_DB_SIZE = 843776
+
 
 def override_get_db():
     db = TestingSessionLocal()
     try: yield db
     finally: db.close()
 
-app.dependency_overrides[get_db] = override_get_db
 
 @pytest.fixture(scope="module", autouse=True)
-def setup_db():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    yield
-    Base.metadata.drop_all(bind=engine)
-    app.dependency_overrides.pop(get_db, None)
+def setup_db(tmp_path_factory):
+    """Bind the module, and all its tests, to one temporary SQLite database.
+
+    The module shares one database on purpose: the module-scoped db fixture and
+    the tests intentionally share state. Teardown restores the exact previous
+    get_db override, disposes the temporary engine and clears the module globals,
+    even when setup or a test fails.
+    """
+    global engine, TestingSessionLocal, _TEMP_DB_PATH
+
+    # Read before anything is installed, so teardown restores the exact previous
+    # state, including "there was no override".
+    _MISSING = object()
+    previous = app.dependency_overrides.get(get_db, _MISSING)
+
+    try:
+        db_path = tmp_path_factory.mktemp("h5_notification") / TMP_DB_NAME
+        _TEMP_DB_PATH = Path(db_path).resolve()
+        assert str(_TEMP_DB_PATH) != os.path.abspath(LEGACY_DB_PATH), (
+            "Fixture must not use the fixed legacy database path"
+        )
+        # Same SQLite setting as before: sessions are used across threads.
+        # The temporary file starts empty, so create_all builds a clean schema.
+        engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False},
+        )
+        TestingSessionLocal = sessionmaker(
+            autocommit=False, autoflush=False, bind=engine
+        )
+        Base.metadata.create_all(bind=engine)
+        app.dependency_overrides[get_db] = override_get_db
+
+        yield
+    finally:
+        try:
+            if previous is _MISSING:
+                app.dependency_overrides.pop(get_db, None)
+            else:
+                app.dependency_overrides[get_db] = previous
+        finally:
+            try:
+                if engine is not None:
+                    engine.dispose()
+            finally:
+                engine = None
+                TestingSessionLocal = None
+                _TEMP_DB_PATH = None
+
 
 @pytest.fixture(scope="module")
 def db():
@@ -155,3 +219,43 @@ class TestCreateReviewNotification:
         ReviewService.create_review(db,rd,cu.id)
         n=db.query(Notification).filter(Notification.user_id==pu.id,Notification.title=="New Review Received").all()
         assert len(n)>=1 and "5-star" in n[0].message
+
+
+class TestDatabaseIsolation:
+    """The module must run on a temporary database, never on the fixed file."""
+
+    def test_engine_points_to_temporary_db_and_legacy_file_is_untouched(self):
+        active_path = Path(engine.url.database).resolve()
+        assert _TEMP_DB_PATH is not None, "setup_db did not bind a temporary database"
+        assert active_path == _TEMP_DB_PATH, f"Engine uses {active_path}"
+        assert active_path.name == TMP_DB_NAME
+        assert active_path.exists()
+        assert active_path != Path(LEGACY_DB_PATH).resolve()
+
+        # TestingSessionLocal must yield sessions on that engine.
+        session = TestingSessionLocal()
+        try:
+            assert session.bind.url == engine.url
+        finally:
+            session.close()
+
+        # The FastAPI dependency override must yield a session on that engine.
+        override_fn = app.dependency_overrides.get(get_db)
+        assert override_fn is not None, "FastAPI get_db override is missing"
+        generator = override_fn()
+        override_session = next(generator)
+        try:
+            assert override_session.bind.url == engine.url
+        finally:
+            generator.close()
+
+        # The fixed file must still exist and match its recorded baseline.
+        assert os.path.exists(LEGACY_DB_PATH), "Legacy DB file should still exist (untouched)"
+        assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE, (
+            f"Legacy DB size changed: {os.path.getsize(LEGACY_DB_PATH)} != {LEGACY_DB_SIZE}"
+        )
+        with open(LEGACY_DB_PATH, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest().upper()
+        assert digest == LEGACY_DB_SHA256, (
+            f"Legacy DB content changed: {digest} != {LEGACY_DB_SHA256}"
+        )

@@ -22,6 +22,8 @@ from datetime import datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 import jwt
+import hashlib
+from pathlib import Path
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -39,13 +41,18 @@ from app.models.user import User, UserRole
 from app.services.listing_fee_service import ListingFeeService
 from app.utils.password import hash_password
 
-SQLALCHEMY_DATABASE_URL = "sqlite:///./test_vendor_showcase.db"
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL,
-    connect_args={"check_same_thread": False, "timeout": 30},
-    poolclass=None,
-)
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+# Module globals are rebound by the isolation fixture below.
+engine = None
+TestingSessionLocal = None
+
+# Temporary database used by this module's isolation fixture.
+TMP_DB_NAME = "test_vendor_showcase_test.db"
+_TEMP_DB_PATH = None
+
+# Fixed database this module must never open or modify.
+LEGACY_DB_PATH = Path(__file__).resolve().parent.parent / "test_vendor_showcase.db"
+LEGACY_DB_SHA256 = "219D1915F5FCA38AED7C34641798171E83C20768B925A1C44EF7A1708413F1A9"
+LEGACY_DB_SIZE = 843776
 
 
 def override_get_db():
@@ -56,24 +63,71 @@ def override_get_db():
         db.close()
 
 
-app.dependency_overrides[get_db] = override_get_db
-
-
 @pytest.fixture(scope="module", autouse=True)
-def setup_db():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    yield
-    Base.metadata.drop_all(bind=engine)
+def setup_db(tmp_path_factory):
+    global engine, TestingSessionLocal, _TEMP_DB_PATH
+
+    original_engine = engine
+    original_session_local = TestingSessionLocal
+
+    sentinel = object()
+    previous_override = app.dependency_overrides.get(get_db, sentinel)
+
+    test_engine = None
+    try:
+        test_dir = tmp_path_factory.mktemp("vendor_showcase")
+        test_db_path = test_dir / TMP_DB_NAME
+        _TEMP_DB_PATH = test_db_path.resolve()
+
+        test_engine = create_engine(
+            f"sqlite:///{test_db_path.as_posix()}",
+            connect_args={"check_same_thread": False, "timeout": 30},
+            poolclass=None,
+        )
+
+        # Rebind the globals before the schema exists and before the app uses them.
+        engine = test_engine
+        TestingSessionLocal = sessionmaker(
+            autocommit=False,
+            autoflush=False,
+            bind=test_engine,
+        )
+
+        Base.metadata.create_all(bind=test_engine)
+        app.dependency_overrides[get_db] = override_get_db
+
+        yield
+
+    finally:
+        try:
+            if previous_override is sentinel:
+                if get_db in app.dependency_overrides:
+                    del app.dependency_overrides[get_db]
+            else:
+                app.dependency_overrides[get_db] = previous_override
+        finally:
+            try:
+                if test_engine is not None:
+                    test_engine.dispose()
+            finally:
+                engine = original_engine
+                TestingSessionLocal = original_session_local
+                _TEMP_DB_PATH = None
 
 
 @pytest.fixture(autouse=True)
 def _pin_app_db():
-    prev = app.dependency_overrides.get(get_db)
+    sentinel = object()
+    prev = app.dependency_overrides.get(get_db, sentinel)
     app.dependency_overrides[get_db] = override_get_db
-    yield
-    if prev is not None:
-        app.dependency_overrides[get_db] = prev
+    try:
+        yield
+    finally:
+        if prev is sentinel:
+            if get_db in app.dependency_overrides:
+                del app.dependency_overrides[get_db]
+        else:
+            app.dependency_overrides[get_db] = prev
 
 
 client = TestClient(app)
@@ -202,8 +256,10 @@ def test_a_vendor_has_no_passes_and_no_session_limit(role):
     headers = {"Authorization": f"Bearer {body['access_token']}"}
 
     onboarding = client.get("/access/onboarding", headers=headers).json()
-    assert onboarding["payment_required"] is False
-    assert onboarding["marketplace_unlocked"] is True
+    assert onboarding["payment_required"] is False          # no platform fee
+    assert onboarding["listing_payment_required"] is True
+    assert onboarding["marketplace_unlocked"] is False      # needs a paid listing
+    assert onboarding["next_step"] == "pay_listing"
 
     # And no subscription/access-pack rows exist for this account.
     db = TestingSessionLocal()
@@ -214,8 +270,8 @@ def test_a_vendor_has_no_passes_and_no_session_limit(role):
     assert user.access_control_enabled is False
     db.close()
 
-    # The marketplace answers without any pass being consumed.
-    assert client.get("/marketplace/category-groups", headers=headers).status_code == 200
+    # Discovery stays behind the paid-listing gate; listing creation does not.
+    assert client.get("/marketplace/category-groups", headers=headers).status_code == 403
 
 
 def test_vendor_approval_is_document_only():
@@ -284,9 +340,13 @@ class TestShowcasePlans:
         resp = client.get("/listing-fees/instructions", headers=_admin_headers())
         assert resp.status_code == 200, resp.text
         plans = {p["code"]: p for p in resp.json()["plans"]}
-        assert plans["month"]["amount_paise"] == 100_000
+        assert plans["month"]["base_amount_paise"] == 100_000
+        assert plans["month"]["gst_amount_paise"] == 18_000
+        assert plans["month"]["amount_paise"] == 118_000
         assert plans["month"]["period_days"] == 30
-        assert plans["year"]["amount_paise"] == 1_000_000
+        assert plans["year"]["base_amount_paise"] == 1_000_000
+        assert plans["year"]["gst_amount_paise"] == 180_000
+        assert plans["year"]["amount_paise"] == 1_180_000
         assert plans["year"]["period_days"] == 365
 
     def test_an_unknown_plan_is_refused(self):
@@ -323,7 +383,8 @@ class TestShowcasePlans:
         submitted = _submit_showcase(headers, listing.id, "month", "UTR-MONTH-1")
         assert submitted.status_code == 201, submitted.text
         fee_body = submitted.json()
-        assert fee_body["amount_paise"] == 100_000
+        assert fee_body["base_amount_paise"] == 100_000
+        assert fee_body["amount_paise"] == 118_000    # + 18% GST
         assert fee_body["period_days"] == 30
         assert fee_body["plan_code"] == "month"
         assert fee_body["expires_at"] is None  # nothing live until verified
@@ -353,7 +414,8 @@ class TestShowcasePlans:
         submitted = _submit_showcase(headers, listing.id, "year", "UTR-YEAR-1")
         assert submitted.status_code == 201, submitted.text
         fee_body = submitted.json()
-        assert fee_body["amount_paise"] == 1_000_000
+        assert fee_body["base_amount_paise"] == 1_000_000
+        assert fee_body["amount_paise"] == 1_180_000  # + 18% GST
         assert fee_body["period_days"] == 365
         assert fee_body["plan_code"] == "year"
 
@@ -477,8 +539,9 @@ def test_the_admin_console_has_two_separate_approval_queues():
         "/admin/verification/stats", params={"role": "client"}, headers=admin
     ).json()
     assert client_stats["scope"] == "client"
-    # The client in this test has documents but no payment, so nothing is ready.
-    assert client_stats["ready_for_approval"] == 0
+    # Stage 1 readiness is document-only: this client is clearable for account
+    # review even though its payment (stage 2) is not in yet.
+    assert client_stats["ready_for_approval"] == 1
 
     ready_vendors = client.get(
         "/admin/verification/providers",
@@ -491,4 +554,31 @@ def test_the_admin_console_has_two_separate_approval_queues():
         params={"role": "client", "ready_only": "true", "limit": 200},
         headers=admin,
     ).json()["data"]
-    assert client_account["profile_id"] not in {row["id"] for row in ready_clients}
+    assert client_account["profile_id"] in {row["id"] for row in ready_clients}
+
+
+class TestDatabaseIsolation:
+    """The module must run against a temporary database."""
+
+    def test_engine_points_to_temporary_database(self):
+        assert _TEMP_DB_PATH is not None
+        active = Path(engine.url.database).resolve()
+        assert active == _TEMP_DB_PATH
+        assert active != LEGACY_DB_PATH.resolve()
+
+    def test_session_factory_is_bound_to_temp_engine(self):
+        assert TestingSessionLocal.kw["bind"] is engine
+        assert TestingSessionLocal.kw["autocommit"] is False
+        assert TestingSessionLocal.kw["autoflush"] is False
+
+    def test_app_dependency_override_uses_module_override(self):
+        assert app.dependency_overrides[get_db] is override_get_db
+
+    def test_legacy_fixed_database_is_unchanged(self):
+        assert LEGACY_DB_PATH.exists(), f"Legacy DB is missing: {LEGACY_DB_PATH}"
+        assert LEGACY_DB_PATH.stat().st_size == LEGACY_DB_SIZE
+        digest = hashlib.sha256(LEGACY_DB_PATH.read_bytes()).hexdigest().upper()
+        assert digest == LEGACY_DB_SHA256
+        # No journal side files may appear beside the legacy database.
+        assert not Path(str(LEGACY_DB_PATH) + "-wal").exists()
+        assert not Path(str(LEGACY_DB_PATH) + "-shm").exists()

@@ -33,6 +33,16 @@ _NEW_ENUM = sa.Enum(
 
 
 def upgrade() -> None:
+    bind = op.get_bind()
+    if bind.dialect.name == 'postgresql':
+        # A changed sa.Enum only re-emits `ALTER COLUMN ... TYPE <same enum>`;
+        # it never adds a member. On PostgreSQL the value must be added to the
+        # type explicitly. PG 12+ allows ADD VALUE inside a transaction block as
+        # long as the new value is not used in that same transaction.
+        bind.execute(
+            sa.text("ALTER TYPE notificationtype ADD VALUE IF NOT EXISTS 'moderation'")
+        )
+        return
     with op.batch_alter_table('notifications', schema=None) as batch_op:
         batch_op.alter_column('type', existing_type=_OLD_ENUM, type_=_NEW_ENUM, nullable=False)
 
@@ -48,5 +58,9 @@ def downgrade() -> None:
             "Cannot downgrade: notifications.type='moderation' rows exist. "
             "Delete them first (they are regenerated automatically when moderation recurs)."
         )
+    if op.get_bind().dialect.name == 'postgresql':
+        # PostgreSQL cannot drop one enum value. The member is left in place;
+        # upgrade uses IF NOT EXISTS, so a re-upgrade stays idempotent.
+        return
     with op.batch_alter_table('notifications', schema=None) as batch_op:
         batch_op.alter_column('type', existing_type=_NEW_ENUM, type_=_OLD_ENUM, nullable=False)

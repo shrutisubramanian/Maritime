@@ -27,7 +27,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.profile import Profile
-from app.models.service import Service
 from app.models.service_category import ServiceCategory
 from app.models.supply_listing import SupplyListing
 from app.models.user import User, UserRole
@@ -85,16 +84,14 @@ class VendorTaxonomyService:
         grouped: dict[str, list[str]] = {}
         for row in db.query(ServiceCategory).all():
             grouped.setdefault(row.category_group.strip(), []).append(row.name.strip())
-        # …plus the categories providers' own service rows already use. Without
-        # this, a company would be discoverable under a category the sidebar
-        # never lists (the two tables drifted historically).
-        for row in db.query(Service.category, Service.name).all():
-            category_name = (row[0] or "").strip()
-            if not category_name:
-                continue
-            grouped.setdefault(category_name, [])
-            if row[1]:
-                grouped[category_name].append(row[1].strip())
+        # ARBITRARY LISTING TEXT IS NOT TAXONOMY. Provider listing rows carry a
+        # free-text `Service.category`, and feeding it in here used to promote
+        # whatever a vendor typed into an approved navigation group (plus its
+        # `name` as a capability) — so one company's shorthand appeared in every
+        # other company's selector. Listing text also kept such a group
+        # "canonical", which meant changing the text later silently retired the
+        # group it had created. The approved catalogue above is the ONLY
+        # authority for a provider group; listing text never creates one.
         for group_name, service_names in grouped.items():
             key = (VendorType.provider.value, _norm(group_name))
             category = existing.get(key)
@@ -110,29 +107,16 @@ class VendorTaxonomyService:
                 added = True
             VendorTaxonomyService._add_subcategory_names(db, category, service_names)
 
-        # Retire auto-seeded categories that the canonical service catalogue no
-        # longer contains. An assigned company keeps its category (and the
-        # category stays selectable) so an existing profile is never orphaned;
-        # admin-created categories are also left alone.
-        assigned_category_ids = {
-            row[0]
-            for row in db.query(Profile.primary_category_id)
-            .filter(Profile.primary_category_id.isnot(None))
-            .all()
-        }
-        canonical_groups = {_norm(name) for name in grouped}
-        for (vendor_type_value, category_key), category in existing.items():
-            if vendor_type_value != VendorType.provider.value:
-                continue
-            if category_key in canonical_groups:
-                continue
-            if category.created_by is not None:
-                continue
-            if category.id in assigned_category_ids:
-                continue
-            if category.is_active:
-                category.is_active = False
-                added = True
+        # NO AUTOMATIC RETIREMENT. Seeding inserts what is missing and changes
+        # nothing else: an existing provider category keeps whatever
+        # ``is_active`` value it already has — whether or not the catalogue still
+        # contains it, whether or not an administrator created it, and whether or
+        # not a company is assigned to it or uses its capabilities.
+        #
+        # Retiring a category is an explicit, separately approved administrative
+        # operation, never a side effect of this read path (it runs whenever the
+        # marketplace sidebar is opened). Consequently the seed neither
+        # deactivates a live category nor reactivates a dormant one.
 
         # --- supplier taxonomy: the canonical profile categories first, then
         # any categories suppliers already use for live listings. Existing

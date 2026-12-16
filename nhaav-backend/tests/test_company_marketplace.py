@@ -18,8 +18,11 @@ These tests cover the rules that make that safe:
   * companies that predate the model stay discoverable through their own paid
     listings instead of silently disappearing.
 """
+import hashlib
+import os
 import uuid
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -43,9 +46,25 @@ from app.models.user import User, UserRole
 from app.supplier_catalogue import SUPPLIER_PROFILE_CATEGORIES
 from entitlement_helpers import grant_marketplace_access
 
-SQLALCHEMY_DATABASE_URL = "sqlite:///./test_company_marketplace.db"
-engine = create_engine(SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False})
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+# The database is a temporary file under pytest's tmp_path_factory. The engine
+# and the session factory are bound to it inside setup_db, before seeding, so no
+# engine exists at import time and the protected ./test_company_marketplace.db
+# file is never opened, changed or deleted.
+TMP_DB_NAME = "company_marketplace_test.db"
+engine = None  # type: ignore[assignment]
+TestingSessionLocal = None  # type: ignore[assignment]
+_TEMP_DB_PATH = None
+
+# The fixed database file this module must never create or modify. Its parent is
+# the backend root, which is the directory pytest runs from.
+LEGACY_DB_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "test_company_marketplace.db",
+)
+# Recorded baseline of the fixed file, read read-only before the change, so any
+# write by a test fails the safety check in TestDatabaseIsolation.
+LEGACY_DB_SHA256 = "6FD8B1195568455C3D0FEA4E1979601F6EE222B81C03B0F645A50EADBBAE21B9"
+LEGACY_DB_SIZE = 851968
 
 
 def override_get_db():
@@ -56,28 +75,58 @@ def override_get_db():
         db.close()
 
 
-app.dependency_overrides[get_db] = override_get_db
-
-
 @pytest.fixture(scope="module", autouse=True)
-def setup_db():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    yield
-    Base.metadata.drop_all(bind=engine)
+def setup_db(tmp_path_factory):
+    """Bind the module, and all its tests, to one temporary SQLite database.
 
+    The module shares one database on purpose, so the seeded state stays
+    visible across tests. Teardown restores the exact previous get_db override,
+    disposes the temporary engine and clears the module globals, even when a
+    test fails.
+    """
+    global engine, TestingSessionLocal, _TEMP_DB_PATH
 
-@pytest.fixture(autouse=True)
-def _pin_app_db():
-    prev = app.dependency_overrides.get(get_db)
-    app.dependency_overrides[get_db] = override_get_db
-    yield
-    if prev is not None:
-        app.dependency_overrides[get_db] = prev
+    # Read before anything is installed, so teardown restores the exact previous
+    # state, including "there was no override".
+    _MISSING = object()
+    previous = app.dependency_overrides.get(get_db, _MISSING)
+
+    try:
+        db_path = tmp_path_factory.mktemp("company_marketplace") / TMP_DB_NAME
+        _TEMP_DB_PATH = Path(db_path).resolve()
+        assert str(_TEMP_DB_PATH) != os.path.abspath(LEGACY_DB_PATH), (
+            "Fixture must not use the fixed legacy database path"
+        )
+        engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False},
+        )
+        TestingSessionLocal = sessionmaker(
+            autocommit=False, autoflush=False, bind=engine
+        )
+        Base.metadata.create_all(bind=engine)
+        # Installed here, before any TestClient request, never at import time.
+        app.dependency_overrides[get_db] = override_get_db
+
+        yield
+    finally:
+        try:
+            if previous is _MISSING:
+                app.dependency_overrides.pop(get_db, None)
+            else:
+                app.dependency_overrides[get_db] = previous
+        finally:
+            try:
+                if engine is not None:
+                    engine.dispose()
+            finally:
+                engine = None
+                TestingSessionLocal = None
+                _TEMP_DB_PATH = None
 
 
 @pytest.fixture(scope="module")
-def api():
+def api(setup_db):
     return TestClient(app)
 
 
@@ -728,3 +777,36 @@ class TestSecurity:
         )
         assert second.status_code == 409
         db.close()
+
+
+class TestDatabaseIsolation:
+    """The module must run on a temporary database, never on the fixed file."""
+
+    def test_engine_points_to_temporary_db_and_legacy_file_is_untouched(self):
+        active_path = Path(engine.url.database).resolve()
+        assert _TEMP_DB_PATH is not None, "setup_db did not bind a temporary database"
+        assert active_path == _TEMP_DB_PATH, f"Engine uses {active_path}"
+        assert active_path.name == TMP_DB_NAME
+        assert active_path.exists()
+        assert active_path != Path(LEGACY_DB_PATH).resolve()
+
+        # The FastAPI dependency override must resolve to the temporary engine.
+        override_fn = app.dependency_overrides.get(get_db)
+        assert override_fn is not None, "FastAPI get_db override is missing"
+        generator = override_fn()
+        session = next(generator)
+        try:
+            assert session.bind.url == engine.url
+        finally:
+            generator.close()
+
+        # The fixed file must still exist and match its recorded baseline.
+        assert os.path.exists(LEGACY_DB_PATH), "Legacy DB file should still exist (untouched)"
+        with open(LEGACY_DB_PATH, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest().upper()
+        assert digest == LEGACY_DB_SHA256, (
+            f"Legacy DB content changed: {digest} != {LEGACY_DB_SHA256}"
+        )
+        assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE, (
+            f"Legacy DB size changed: {os.path.getsize(LEGACY_DB_PATH)} != {LEGACY_DB_SIZE}"
+        )

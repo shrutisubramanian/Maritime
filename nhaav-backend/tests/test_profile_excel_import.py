@@ -6,15 +6,18 @@ workbook into a preview, and the normal ``PUT /profiles/me`` flow applies the
 values. These tests pin that contract (no new storage, no save-on-upload) plus
 the validation behaviour vendors depend on.
 """
+import hashlib
 import io
+import os
 import secrets
 import zipfile
 from datetime import datetime
+from pathlib import Path
 
 import openpyxl
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from app.config import settings
@@ -28,11 +31,20 @@ from app.services.profile_excel_import import TEMPLATE_COLUMNS, TEMPLATE_HEADERS
 from app.services.rate_limit_service import RateLimitService
 from app.utils.password import hash_password
 
-SQLALCHEMY_DATABASE_URL = "sqlite:///./test_profile_excel_import.db"
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False}
+engine = None
+TestingSessionLocal = None
+
+# Temporary database used by this module's isolation fixture.
+TMP_DB_NAME = "test_profile_excel_import_test.db"
+_TEMP_DB_PATH = None
+
+# Fixed database this module must never open or modify.
+LEGACY_DB_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "test_profile_excel_import.db",
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+LEGACY_DB_SHA256 = "CFE45A3289A16AFE7AD13CA8C6FBB1746E9E97745BF54651300DA2A646FD9F2D"
+LEGACY_DB_SIZE = 851968
 
 USER_EMAIL = "excel_import_vendor@nhaav.com"
 SUPPLIER_EMAIL = "excel_import_supplier@nhaav.com"
@@ -85,97 +97,133 @@ def _reset_import_rate_limits():
 
 
 @pytest.fixture(scope="module", autouse=True)
-def setup_db():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    app.dependency_overrides[get_db] = override_get_db
+def setup_db(tmp_path_factory):
+    global engine, TestingSessionLocal, _TEMP_DB_PATH
 
-    db = TestingSessionLocal()
+    _MISSING = object()
+    previous_engine = engine
+    previous_session_local = TestingSessionLocal
+    previous_override = app.dependency_overrides.get(get_db, _MISSING)
+
+    temp_engine = None
     try:
-        user = User(
-            email=USER_EMAIL,
-            password_hash=hash_password(PASSWORD),
-            role=UserRole.provider,
-            full_name="Excel Import Vendor",
-        )
-        db.add(user)
-        db.commit()
-        db.refresh(user)
+        db_path = tmp_path_factory.mktemp("profile_excel_import") / TMP_DB_NAME
+        _TEMP_DB_PATH = Path(db_path).resolve()
 
-        db.add(
-            Profile(
-                user_id=user.id,
-                company_name="Excel Import Ltd",
-                contacts=[],
-                offices=[],
-                ports_served=[],
-                social_links={},
-                profile_metadata={},
+        temp_engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False},
+        )
+        temp_session_local = sessionmaker(
+            autocommit=False, autoflush=False, bind=temp_engine
+        )
+
+        Base.metadata.create_all(bind=temp_engine)
+
+        engine = temp_engine
+        TestingSessionLocal = temp_session_local
+        app.dependency_overrides[get_db] = override_get_db
+
+        db = TestingSessionLocal()
+        try:
+            user = User(
+                email=USER_EMAIL,
+                password_hash=hash_password(PASSWORD),
+                role=UserRole.provider,
+                full_name="Excel Import Vendor",
             )
-        )
+            db.add(user)
+            db.commit()
+            db.refresh(user)
 
-        # A provider category with capabilities, as an admin would create it.
-        category = VendorCategory(
-            vendor_type=VendorType.provider,
-            name="Ship Repair & Services",
-            created_by=user.id,
-            sort_order=0,
-        )
-        db.add(category)
-        db.flush()
-        for name in ("Marine Equipment", "Safety Equipment", "UWILD"):
-            db.add(VendorSubcategory(category_id=category.id, name=name))
-
-        # A second category, so "other categories" can legitimately be a whole
-        # category the account is not primarily filed under.
-        second = VendorCategory(
-            vendor_type=VendorType.provider,
-            name="Inspections & Surveys",
-            created_by=user.id,
-            sort_order=1,
-        )
-        db.add(second)
-        db.flush()
-        db.add(VendorSubcategory(category_id=second.id, name="Cargo Survey"))
-
-        # A supply provider with two categories, for the "Ship Chandlers plus
-        # Paints" case: a company can *also* work in a category it is not filed
-        # under, without changing how the marketplace files it.
-        supplier = User(
-            email=SUPPLIER_EMAIL,
-            password_hash=hash_password(PASSWORD),
-            role=UserRole.supplier,
-            full_name="Excel Import Supplier",
-        )
-        db.add(supplier)
-        db.commit()
-        db.refresh(supplier)
-        db.add(
-            Profile(
-                user_id=supplier.id,
-                company_name="Harbour Supply Co",
-                contacts=[],
-                offices=[],
-                ports_served=[],
-                social_links={},
-                profile_metadata={},
-            )
-        )
-        for index, name in enumerate(("Ship Chandlers", "Paints")):
             db.add(
-                VendorCategory(
-                    vendor_type=VendorType.supplier,
-                    name=name,
-                    created_by=supplier.id,
-                    sort_order=index,
+                Profile(
+                    user_id=user.id,
+                    company_name="Excel Import Ltd",
+                    contacts=[],
+                    offices=[],
+                    ports_served=[],
+                    social_links={},
+                    profile_metadata={},
                 )
             )
-        db.commit()
-    finally:
-        db.close()
 
-    yield
-    app.dependency_overrides.pop(get_db, None)
+            # A provider category with capabilities, as an admin would create it.
+            category = VendorCategory(
+                vendor_type=VendorType.provider,
+                name="Ship Repair & Services",
+                created_by=user.id,
+                sort_order=0,
+            )
+            db.add(category)
+            db.flush()
+            for name in ("Marine Equipment", "Safety Equipment", "UWILD"):
+                db.add(VendorSubcategory(category_id=category.id, name=name))
+
+            # A second category, so "other categories" can legitimately be a whole
+            # category the account is not primarily filed under.
+            second = VendorCategory(
+                vendor_type=VendorType.provider,
+                name="Inspections & Surveys",
+                created_by=user.id,
+                sort_order=1,
+            )
+            db.add(second)
+            db.flush()
+            db.add(VendorSubcategory(category_id=second.id, name="Cargo Survey"))
+
+            # A supply provider with two categories, for the "Ship Chandlers plus
+            # Paints" case: a company can *also* work in a category it is not filed
+            # under, without changing how the marketplace files it.
+            supplier = User(
+                email=SUPPLIER_EMAIL,
+                password_hash=hash_password(PASSWORD),
+                role=UserRole.supplier,
+                full_name="Excel Import Supplier",
+            )
+            db.add(supplier)
+            db.commit()
+            db.refresh(supplier)
+            db.add(
+                Profile(
+                    user_id=supplier.id,
+                    company_name="Harbour Supply Co",
+                    contacts=[],
+                    offices=[],
+                    ports_served=[],
+                    social_links={},
+                    profile_metadata={},
+                )
+            )
+            for index, name in enumerate(("Ship Chandlers", "Paints")):
+                db.add(
+                    VendorCategory(
+                        vendor_type=VendorType.supplier,
+                        name=name,
+                        created_by=supplier.id,
+                        sort_order=index,
+                    )
+                )
+            db.commit()
+        finally:
+            db.close()
+        yield
+    finally:
+        try:
+            if previous_override is _MISSING:
+                if get_db in app.dependency_overrides:
+                    del app.dependency_overrides[get_db]
+            else:
+                app.dependency_overrides[get_db] = previous_override
+        finally:
+            try:
+                engine = previous_engine
+                TestingSessionLocal = previous_session_local
+            finally:
+                if temp_engine is not None:
+                    temp_engine.dispose()
+                _TEMP_DB_PATH = None
+
 
 
 client = TestClient(app)
@@ -1303,3 +1351,38 @@ def test_ui_payload_omits_lists_the_workbook_did_not_provide(token):
     assert payload["subcategories"] == ["Marine Equipment"]
     assert payload["additional_categories"] == ["Inspections & Surveys"]
 
+
+class TestDatabaseIsolation:
+    """The profile excel import test must use the temporary database, not the fixed file."""
+
+    def test_engine_points_to_temporary_db_and_legacy_file_is_untouched(self):
+        active_engine = engine
+        active_path = Path(active_engine.url.database).resolve()
+
+        assert _TEMP_DB_PATH is not None, "setup_db did not bind a temporary database"
+        assert active_path == _TEMP_DB_PATH, f"Engine uses {active_path}"
+        assert active_path.name == TMP_DB_NAME
+
+        with active_engine.connect() as connection:
+            assert connection.execute(text("SELECT 1")).scalar() == 1
+
+        assert active_path.exists()
+        assert active_path != Path(LEGACY_DB_PATH).resolve()
+
+        session = TestingSessionLocal()
+        try:
+            assert session.bind is active_engine
+        finally:
+            session.close()
+
+        assert app.dependency_overrides.get(get_db) is override_get_db
+
+        assert os.path.exists(LEGACY_DB_PATH), "Legacy DB file should still exist (untouched)"
+        assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE, (
+            f"Legacy DB size changed: {os.path.getsize(LEGACY_DB_PATH)} != {LEGACY_DB_SIZE}"
+        )
+        with open(LEGACY_DB_PATH, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest().upper()
+        assert digest == LEGACY_DB_SHA256, (
+            f"Legacy DB content changed: {digest} != {LEGACY_DB_SHA256}"
+        )

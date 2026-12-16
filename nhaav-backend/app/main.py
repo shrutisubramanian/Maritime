@@ -38,6 +38,7 @@ from app.routers import admin_profiles, ports, profile_visibility
 from app.routers import admin_overview
 from app.routers import admin_passes
 from app.routers import admin_company_marketplace
+from app.routers import identity_verification, admin_identity_verification
 from app.routers import support
 
 # M-4: Alembic is the single schema authority. The startup create_all call is
@@ -160,6 +161,8 @@ app.include_router(admin_listing_fees.router)
 app.include_router(profile_visibility.router)
 app.include_router(ports.router)
 app.include_router(admin_company_marketplace.router)
+app.include_router(identity_verification.router)
+app.include_router(admin_identity_verification.router)
 app.include_router(admin_profiles.router)
 # Operational dashboard: real aggregates + account follow-up + procurement
 # oversight (read-only, admin-only).

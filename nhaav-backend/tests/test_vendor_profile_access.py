@@ -4,11 +4,15 @@ Clients remain the buyer audience and can read any vendor's safe public view.
 Admins retain support access, and every account can read its own profile.
 The same rule applies to the company-profile and brochure routes.
 """
+import hashlib
 import uuid
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import jwt
 import pytest
+
+
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -26,11 +30,21 @@ from app.models.user import User, UserRole
 from app.utils.password import hash_password
 from entitlement_helpers import grant_marketplace_access
 
-SQLALCHEMY_DATABASE_URL = "sqlite:///./test_vendor_profile_access.db"
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False}
+
+# Module globals are rebound by the isolation fixture below.
+engine = None
+TestingSessionLocal = None
+
+# Temporary database used by this module's isolation fixture.
+TMP_DB_NAME = "test_vendor_profile_access_test.db"
+_TEMP_DB_PATH = None
+
+# Fixed database this module must never open or modify.
+LEGACY_DB_PATH = (
+    Path(__file__).resolve().parent.parent / "test_vendor_profile_access.db"
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+LEGACY_DB_SHA256 = "BB51929E1DBA29E863139E925BB2F8FF63E0B3AC324EC25A13658C769CA0F329"
+LEGACY_DB_SIZE = 843776
 
 
 def override_get_db():
@@ -42,13 +56,51 @@ def override_get_db():
 
 
 @pytest.fixture(scope="module", autouse=True)
-def setup_db():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    app.dependency_overrides[get_db] = override_get_db
-    yield
-    Base.metadata.drop_all(bind=engine)
-    app.dependency_overrides.pop(get_db, None)
+def setup_db(tmp_path_factory):
+    global engine, TestingSessionLocal, _TEMP_DB_PATH
+
+    original_engine = engine
+    original_session_local = TestingSessionLocal
+
+    missing = object()
+    original_override = app.dependency_overrides.get(get_db, missing)
+
+    test_engine = None
+    try:
+        test_db_path = tmp_path_factory.mktemp("vendor_profile_access") / TMP_DB_NAME
+        _TEMP_DB_PATH = test_db_path.resolve()
+
+        test_engine = create_engine(
+            f"sqlite:///{test_db_path.as_posix()}",
+            connect_args={"check_same_thread": False},
+        )
+
+        # Rebind the globals before the schema exists and before the app uses them.
+        engine = test_engine
+        TestingSessionLocal = sessionmaker(
+            autocommit=False,
+            autoflush=False,
+            bind=test_engine,
+        )
+
+        Base.metadata.create_all(bind=test_engine)
+        app.dependency_overrides[get_db] = override_get_db
+        yield
+    finally:
+        try:
+            if original_override is missing:
+                if get_db in app.dependency_overrides:
+                    del app.dependency_overrides[get_db]
+            else:
+                app.dependency_overrides[get_db] = original_override
+        finally:
+            try:
+                if test_engine is not None:
+                    test_engine.dispose()
+            finally:
+                engine = original_engine
+                TestingSessionLocal = original_session_local
+                _TEMP_DB_PATH = None
 
 
 def _token(user: User) -> dict:
@@ -210,3 +262,30 @@ def test_client_cannot_open_another_clients_profile(accounts):
     )
     # This fixture creates a profile for the client, so ownership is allowed.
     assert own.status_code == 200, own.text
+
+
+class TestDatabaseIsolation:
+    """The module must run against a temporary database."""
+
+    def test_engine_points_to_temporary_database(self):
+        assert _TEMP_DB_PATH is not None
+        active = Path(engine.url.database).resolve()
+        assert active == _TEMP_DB_PATH
+        assert active != LEGACY_DB_PATH.resolve()
+
+    def test_session_factory_is_bound_to_temp_engine(self):
+        assert TestingSessionLocal.kw["bind"] is engine
+        assert TestingSessionLocal.kw["autocommit"] is False
+        assert TestingSessionLocal.kw["autoflush"] is False
+
+    def test_app_dependency_override_uses_module_override(self):
+        assert app.dependency_overrides[get_db] is override_get_db
+
+    def test_legacy_fixed_database_is_unchanged(self):
+        assert LEGACY_DB_PATH.exists(), f"Legacy DB is missing: {LEGACY_DB_PATH}"
+        assert LEGACY_DB_PATH.stat().st_size == LEGACY_DB_SIZE
+        digest = hashlib.sha256(LEGACY_DB_PATH.read_bytes()).hexdigest().upper()
+        assert digest == LEGACY_DB_SHA256
+        # No journal side files may appear beside the legacy database.
+        assert not Path(str(LEGACY_DB_PATH) + "-wal").exists()
+        assert not Path(str(LEGACY_DB_PATH) + "-shm").exists()

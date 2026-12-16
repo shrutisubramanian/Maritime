@@ -22,22 +22,23 @@ from pathlib import Path
 import pytest
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-SCRATCH_DB = "test_seed_verification_guard.db"
-SCRATCH_DB_PATH = BACKEND_DIR / SCRATCH_DB
 # A provider only this script creates — its presence/absence in the scratch
 # DB is the observable "demo accounts created or not" signal.
 CANARY_EMAIL = "nordic.marine@nhaavmaritime.com"
 
+# Fixed database path this test must never create or touch.
+FIXED_DB_PATH = BACKEND_DIR / "test_seed_verification_guard.db"
 
-def _run_with_env(env_overrides, code):
-    """Run a snippet with the given env overrides against the scratch DB."""
-    for p in (SCRATCH_DB_PATH,):
-        if p.exists():
-            p.unlink()
+
+def _run_with_env(env_overrides, code, db_path):
+    """Run a snippet with the given env overrides against a temporary DB."""
+    for candidate in (db_path, Path(str(db_path) + "-wal"), Path(str(db_path) + "-shm")):
+        if candidate.exists():
+            candidate.unlink()
     env = os.environ.copy()  # inherit a working runtime env (PATH etc.)
-    env["DATABASE_URL"] = f"sqlite:///./{SCRATCH_DB}"
-    env.setdefault("JWT_SECRET", "test-secret-for-seed-guard")
     env.update(env_overrides)
+    env["DATABASE_URL"] = f"sqlite:///{Path(db_path).resolve().as_posix()}"
+    env.setdefault("JWT_SECRET", "test-secret-for-seed-guard")
     return subprocess.run(
         [sys.executable, "-c", code],
         cwd=str(BACKEND_DIR),
@@ -48,10 +49,10 @@ def _run_with_env(env_overrides, code):
     )
 
 
-def _canary_exists() -> bool:
-    if not SCRATCH_DB_PATH.exists():
+def _canary_exists(db_path) -> bool:
+    if not Path(db_path).exists():
         return False
-    conn = sqlite3.connect(str(SCRATCH_DB_PATH))
+    conn = sqlite3.connect(str(db_path))
     try:
         row = conn.execute(
             "SELECT 1 FROM users WHERE email = ?", (CANARY_EMAIL,)
@@ -84,45 +85,52 @@ PRODUCTION_ENV = {
 class TestSeedVerificationProductionGuard:
     """The guard raises at import time when ENVIRONMENT=production."""
 
-    def test_production_import_refused(self):
+    def test_production_import_refused(self, tmp_path):
+        db_path = tmp_path / "scratch.db"
         result = _run_with_env(
-            dict(PRODUCTION_ENV), "import app.seed_verification"
+            dict(PRODUCTION_ENV), "import app.seed_verification", db_path
         )
         assert result.returncode != 0
         assert "Refusing to seed verification data" in (result.stderr or "")
         assert "ENVIRONMENT=production" in (result.stderr or "")
 
-    def test_production_refusal_creates_no_demo_accounts(self):
+    def test_production_refusal_creates_no_demo_accounts(self, tmp_path):
         # The core deployment-gate requirement: a refused run must leave the
         # database untouched — no schema creation, no canary provider.
+        db_path = tmp_path / "scratch.db"
         result = _run_with_env(
-            dict(PRODUCTION_ENV), "import app.seed_verification"
+            dict(PRODUCTION_ENV), "import app.seed_verification", db_path
         )
         assert result.returncode != 0
-        assert not _canary_exists()
+        assert not _canary_exists(db_path)
 
-    def test_development_import_allowed(self):
+    def test_development_import_allowed(self, tmp_path):
+        db_path = tmp_path / "scratch.db"
         result = _run_with_env(
-            {"ENVIRONMENT": "development"}, "import app.seed_verification"
+            {"ENVIRONMENT": "development"}, "import app.seed_verification", db_path
         )
         assert result.returncode == 0, result.stderr
 
-    def test_development_seeding_behavior_unchanged(self):
+    def test_development_seeding_behavior_unchanged(self, tmp_path):
         # Dev contract: the seed function still runs end-to-end and creates
         # its five demo providers (spot-checked via the canary account).
+        db_path = tmp_path / "scratch.db"
         result = _run_with_env(
             {"ENVIRONMENT": "development"},
             "from app.seed_verification import seed_verification_data; "
             "seed_verification_data()",
+            db_path,
         )
         assert result.returncode == 0, result.stderr
-        assert _canary_exists()
+        assert _canary_exists(db_path)
 
-    def test_explicit_override_is_respected(self):
+    def test_explicit_override_is_respected(self, tmp_path):
         # The documented escape hatch: explicit, deliberate, and rare.
+        db_path = tmp_path / "scratch.db"
         result = _run_with_env(
             {**PRODUCTION_ENV, "SEED_DEMO_ALLOW_PRODUCTION": "1"},
             "import app.seed_verification",
+            db_path,
         )
         assert result.returncode == 0, result.stderr
 
@@ -132,3 +140,19 @@ class TestSeedVerificationProductionGuard:
         import app.seed_verification as sv
 
         assert callable(sv.seed_verification_data)
+
+    def test_subprocess_uses_temporary_database(self, tmp_path):
+        # Isolation safety: the subprocess must use the temporary database and
+        # must not create the legacy fixed database in the project root.
+        db_path = tmp_path / "scratch.db"
+        result = _run_with_env(
+            {"ENVIRONMENT": "development"},
+            "from app.seed_verification import seed_verification_data; "
+            "seed_verification_data()",
+            db_path,
+        )
+        assert result.returncode == 0, result.stderr
+        assert _canary_exists(db_path)
+        assert not FIXED_DB_PATH.exists()
+        assert not (BACKEND_DIR / (FIXED_DB_PATH.name + "-wal")).exists()
+        assert not (BACKEND_DIR / (FIXED_DB_PATH.name + "-shm")).exists()

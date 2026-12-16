@@ -6,6 +6,10 @@ __pycache__/
 # Database
 *.db
 
+# Production database dumps (contain real user data — never commit)
+backups/
+*.dump
+
 # Environment
 .env
 
@@ -22,3 +26,23 @@ smoke-*.png
 marketplace-*.png
 terms-page.png
 nhaav-src-backup-*.tar.gz
+pg_test_cluster/
+
+# Local uploads and KYC documents (never commit)
+uploads/
+
+# Frontend generated build output (rebuilt per environment)
+nhaav-frontend/dist/
+
+# Frontend verification screenshots (local evidence)
+nhaav-frontend/verification-screenshots/
+
+# Local agent and cloud attachment artifacts
+.claude/
+.cloud-attachments/
+
+# Stray local backup directory created by tooling
+backups;C/
+
+# Local test and agent artifacts
+.pytest_cache/

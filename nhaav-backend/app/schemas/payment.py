@@ -99,6 +99,10 @@ class PendingPaymentItem(BaseModel):
     submitted_by: str | None = None
     submitted_by_email: str | None = None
     owner_email: str | None = None
+    # STAGE 1 state of the paying account: a payment is only reviewed after the
+    # account/business details are approved. False means the queue row is
+    # visible but the decision will be refused until stage 1 is done.
+    owner_account_verified: bool = True
     # True when this purchase would CHANGE the account's current plan. A plan
     # change is only ever applied by this admin approval — never automatically.
     plan_change: bool = False

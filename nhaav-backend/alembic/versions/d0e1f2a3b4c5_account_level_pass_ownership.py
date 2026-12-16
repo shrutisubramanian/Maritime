@@ -83,12 +83,12 @@ def upgrade() -> None:
     op.execute(
         """
         UPDATE users
-           SET access_control_enabled = 1
+           SET access_control_enabled = true
          WHERE id IN (
                SELECT p.user_id
                  FROM profiles p
                  JOIN organizations o ON o.id = p.organization_id
-                WHERE o.access_control_enabled = 1
+                WHERE o.access_control_enabled = true
          )
         """
     )
@@ -172,14 +172,25 @@ def upgrade() -> None:
         """
     )
     # Every existing pass gets its own 40-day window from when it was issued.
-    op.execute(
-        f"""
-        UPDATE access_tokens
-           SET available_at = created_at,
-               unused_expires_at = datetime(created_at, '+{_UNUSED_VALIDITY_SECONDS} seconds')
-         WHERE created_at IS NOT NULL
-        """
-    )
+    # `datetime(...)` is SQLite-only; PostgreSQL needs interval arithmetic.
+    if op.get_bind().dialect.name == 'postgresql':
+        op.execute(
+            f"""
+            UPDATE access_tokens
+               SET available_at = created_at,
+                   unused_expires_at = created_at + interval '{_UNUSED_VALIDITY_SECONDS} seconds'
+             WHERE created_at IS NOT NULL
+            """
+        )
+    else:
+        op.execute(
+            f"""
+            UPDATE access_tokens
+               SET available_at = created_at,
+                   unused_expires_at = datetime(created_at, '+{_UNUSED_VALIDITY_SECONDS} seconds')
+             WHERE created_at IS NOT NULL
+            """
+        )
 
     # ---------------------------------------------------------------- payments
     with op.batch_alter_table('payments') as batch_op:

@@ -220,7 +220,7 @@ class ServiceListingService:
         ):
             return listing
 
-        # Approved AND inside its paid 60-day placement window, or the buyer sees
+        # Approved AND inside its paid placement window, or the buyer sees
         # nothing (the owner still sees it above).
         if not listing.is_live:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Service listing not found")
@@ -238,7 +238,8 @@ class ServiceListingService:
         service_id: Optional[str] = None,
         search: Optional[str] = None,
     ) -> Tuple[List[Service], int, int, int]:
-        # PAID PLACEMENT: browsable only while the 60-day paid window runs.
+        # PAID PLACEMENT: browsable only while the paid window runs (30 days for
+        # a 1-month plan, 365 for a 1-year plan).
         from datetime import datetime
 
         query = db.query(Service).filter(

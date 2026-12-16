@@ -31,6 +31,60 @@ EXTRACTOR_MAP = {
     "tax_invoice":         invoice_extractor,
 }
 
+# Safe, account-facing messages. Parser/library exception text is never copied
+# into these strings.
+PDF_UNREADABLE_MESSAGE = (
+    "This PDF file is damaged or cannot be read. Check the file and upload it again."
+)
+PDF_PASSWORD_MESSAGE = (
+    "This PDF is password-protected. Upload a copy without password protection."
+)
+
+
+class DocumentUnreadableError(ValueError):
+    """The file cannot be read as its declared type; the message is user-safe."""
+
+
+def validate_document_structure(extension: str, data: bytes) -> None:
+    """Check that an upload is structurally readable BEFORE it is stored.
+
+    PDFs are opened with the same parser the extraction pipeline uses. A file
+    with only a ``%PDF`` header (or an encrypted / page-less / over-limit one)
+    is refused here, so no storage object or database row is left behind.
+    Other types keep their existing validation (signature checks in
+    ``storage_service.validate_upload``).
+    """
+    if (extension or "").lower() != ".pdf":
+        return
+    try:
+        doc = fitz.open(stream=data, filetype="pdf")
+    except Exception:
+        raise DocumentUnreadableError(PDF_UNREADABLE_MESSAGE)
+    try:
+        if doc.needs_pass:
+            raise DocumentUnreadableError(PDF_PASSWORD_MESSAGE)
+        if doc.page_count <= 0:
+            raise DocumentUnreadableError(PDF_UNREADABLE_MESSAGE)
+        if doc.page_count > settings.DOCUMENT_MAX_PDF_PAGES:
+            raise DocumentUnreadableError(
+                "This PDF has too many pages (maximum "
+                f"{settings.DOCUMENT_MAX_PDF_PAGES}). Upload a shorter document."
+            )
+        # Touch every page so a valid header with damaged page objects is
+        # caught here rather than halfway through extraction.
+        for page in doc:
+            page.get_text()
+    except DocumentUnreadableError:
+        raise
+    except Exception:
+        raise DocumentUnreadableError(PDF_UNREADABLE_MESSAGE)
+    finally:
+        try:
+            doc.close()
+        except Exception:
+            pass
+
+
 def process_document(file_path: str, expected_type: str = None) -> dict:
     try:
         suffix = Path(file_path).suffix.lower()
@@ -43,7 +97,8 @@ def process_document(file_path: str, expected_type: str = None) -> dict:
             else:
                 return _error(
                     "The uploaded file was read successfully, but it could not be identified as a supported document type. "
-                    "Supported documents are Vendor Registration, KYC, Form 10F, No Permanent Establishment Declaration, and Tax Invoice."
+                    "Supported documents are Vendor Registration, KYC, Form 10F, No Permanent Establishment Declaration, and Tax Invoice.",
+                    code="unrecognized_type",
                 )
 
         extractor = EXTRACTOR_MAP[doc_type]
@@ -66,7 +121,7 @@ def process_document(file_path: str, expected_type: str = None) -> dict:
             "extracted_text": "\n".join(lines) if lines else "",
         }
     except Exception as e:
-        return _error(str(e))
+        return _error(str(e), code="processing_failed")
 
 def _calculate_confidence_and_missing(data: dict) -> tuple[int, list[str], float]:
     """Field COMPLETENESS, not OCR correctness.
@@ -185,8 +240,9 @@ def _ocr_image(img) -> list[str]:
     )
     return [l.strip() for l in raw.splitlines() if l.strip()]
 
-def _error(msg: str) -> dict:
-    return {"status": "error", "source": None, "document_type": "unknown",
+def _error(msg: str, code: str = "processing_failed") -> dict:
+    return {"status": "error", "error_code": code, "source": None,
+            "document_type": "unknown",
             "fields": {}, "data": {}, "confidence": 0,
             "confidence_available": False, "confidence_reason": CONFIDENCE_REASON,
             "field_completion_rate": 0.0, "missing_fields": [],

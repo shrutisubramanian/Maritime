@@ -367,7 +367,9 @@ class SubscriptionService:
 
     # ------------------------------------------------------------- expiry
     @staticmethod
-    def expire_due_subscriptions(db: Session, owner: User, now: datetime) -> int:
+    def expire_due_subscriptions(
+        db: Session, owner: User, now: datetime, commit: bool = True
+    ) -> int:
         """
         Lazy sweep (no background worker needed): the account's ACTIVE
         subscriptions whose expires_at has passed become EXPIRED and their packs
@@ -396,7 +398,13 @@ class SubscriptionService:
             db.query(AccessPack).filter(
                 AccessPack.subscription_id == subscription.id
             ).update({"status": AccessPackStatus.EXPIRED}, synchronize_session=False)
-        db.commit()
+        # `commit=False` lets a caller fold the sweep into its OWN transaction
+        # (payment approval), so a later failure does not leave the expiry
+        # half-committed.
+        if commit:
+            db.commit()
+        else:
+            db.flush()
         return len(due)
 
     # ------------------------------------------------------- gate helpers

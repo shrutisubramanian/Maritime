@@ -19,7 +19,10 @@ depends on, at the API boundary:
 These are the "countdown calculations / refresh + re-login / expiry / admin
 bypass" cases from the timer story, expressed against the real endpoints.
 """
+import hashlib
+import os
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -37,13 +40,21 @@ from app.models.user import User, UserRole
 from app.services.access_token_service import SESSION_DURATION_HOURS, AccessTokenService
 from app.utils.password import hash_password
 
-SQLALCHEMY_DATABASE_URL = "sqlite:///./test_session_countdown.db"
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL,
-    connect_args={"check_same_thread": False, "timeout": 30},
-    poolclass=None,
+# Module globals are rebound by the isolation fixture below.
+engine = None
+TestingSessionLocal = None
+
+# Temporary database used by this module's isolation fixture.
+TMP_DB_NAME = "test_session_countdown_test.db"
+_TEMP_DB_PATH = None
+
+# Fixed database this module must never open or modify.
+LEGACY_DB_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "test_session_countdown.db",
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+LEGACY_DB_SHA256 = "C8CBE142EC9AB7C6EC18F613B5109CA26E9FDB787B3BE180989D3C6CD6A06F13"
+LEGACY_DB_SIZE = 864256
 
 
 def override_get_db():
@@ -54,24 +65,66 @@ def override_get_db():
         db.close()
 
 
-app.dependency_overrides[get_db] = override_get_db
-
-
 @pytest.fixture(scope="module", autouse=True)
-def setup_db():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    yield
-    Base.metadata.drop_all(bind=engine)
+def setup_db(tmp_path_factory):
+    global engine, TestingSessionLocal, _TEMP_DB_PATH
+
+    _MISSING = object()
+    previous_engine = engine
+    previous_session_local = TestingSessionLocal
+    previous_override = app.dependency_overrides.get(get_db, _MISSING)
+
+    temp_engine = None
+    try:
+        db_path = tmp_path_factory.mktemp("session_countdown") / TMP_DB_NAME
+        _TEMP_DB_PATH = Path(db_path).resolve()
+
+        temp_engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False, "timeout": 30},
+            poolclass=None,
+        )
+        temp_session_local = sessionmaker(
+            autocommit=False, autoflush=False, bind=temp_engine
+        )
+
+        Base.metadata.create_all(bind=temp_engine)
+
+        engine = temp_engine
+        TestingSessionLocal = temp_session_local
+        app.dependency_overrides[get_db] = override_get_db
+
+        yield
+    finally:
+        try:
+            if previous_override is _MISSING:
+                if get_db in app.dependency_overrides:
+                    del app.dependency_overrides[get_db]
+            else:
+                app.dependency_overrides[get_db] = previous_override
+        finally:
+            try:
+                engine = previous_engine
+                TestingSessionLocal = previous_session_local
+            finally:
+                if temp_engine is not None:
+                    temp_engine.dispose()
+                _TEMP_DB_PATH = None
 
 
 @pytest.fixture(autouse=True)
 def _pin_app_db():
-    prev = app.dependency_overrides.get(get_db)
+    _MISSING = object()
+    prev = app.dependency_overrides.get(get_db, _MISSING)
     app.dependency_overrides[get_db] = override_get_db
-    yield
-    if prev is not None:
-        app.dependency_overrides[get_db] = prev
+    try:
+        yield
+    finally:
+        if prev is _MISSING:
+            if get_db in app.dependency_overrides:
+                del app.dependency_overrides[get_db]
+        else:
+            app.dependency_overrides[get_db] = prev
 
 
 def _user(db, email, role=UserRole.client) -> User:
@@ -336,3 +389,35 @@ class TestNoTokenLeakInTheClockPayload:
         client = TestClient(app)
         assert client.get("/subscription/status").status_code == 401
         assert client.get("/access/status").status_code == 401
+
+
+class TestDatabaseIsolation:
+    """The module must run against a temporary database."""
+
+    def test_engine_points_to_temporary_database(self):
+        assert _TEMP_DB_PATH is not None
+        assert str(engine.url) == f"sqlite:///{_TEMP_DB_PATH}"
+        assert str(engine.url) != f"sqlite:///{LEGACY_DB_PATH}"
+
+    def test_session_factory_is_bound_to_temp_engine(self):
+        assert TestingSessionLocal.kw["bind"] is engine
+        assert TestingSessionLocal.kw["autocommit"] is False
+        assert TestingSessionLocal.kw["autoflush"] is False
+
+    def test_session_reads_the_temporary_database(self):
+        from sqlalchemy import text
+
+        db = TestingSessionLocal()
+        try:
+            assert db.execute(text("SELECT 1")).scalar() == 1
+        finally:
+            db.close()
+
+    def test_legacy_fixed_database_is_unchanged(self):
+        assert os.path.exists(LEGACY_DB_PATH), (
+            f"Legacy DB is missing: {LEGACY_DB_PATH}"
+        )
+        assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE
+        with open(LEGACY_DB_PATH, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest().upper()
+        assert digest == LEGACY_DB_SHA256

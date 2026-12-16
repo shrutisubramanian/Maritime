@@ -8,18 +8,20 @@ active subscription, which only exists after an admin verifies the transfer.
 adds the verified profile on top. Tests that build their own users use the
 former so their own profile/document setup is left untouched.
 """
+import uuid
 from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
 from app.models.profile import Profile, VerificationStatus
+from app.models.listing_fee import ListingFee, ListingFeeStatus, ListingType
 from app.models.subscription import (
     BillingPeriod,
     Subscription,
     SubscriptionPlan,
     SubscriptionStatus,
 )
-from app.models.user import User
+from app.models.user import User, UserRole
 
 
 def _ensure_plan(db: Session) -> SubscriptionPlan:
@@ -75,3 +77,33 @@ def grant_marketplace_access(db: Session, user: User) -> None:
     # A paid platform fee. Required for a client to actually get in; harmless
     # for a provider/supplier, and it keeps this helper's contract unchanged.
     grant_subscription(db, user)
+
+    # A vendor's paid half is a running showcase window for one of its listings.
+    if user.role in (UserRole.provider, UserRole.supplier):
+        grant_live_listing(db, user)
+
+
+def grant_live_listing(db: Session, user: User, days: int = 30) -> None:
+    """Give ``user`` a VERIFIED, still-running listing window (vendor's gate)."""
+    now = datetime.utcnow()
+    db.add(
+        ListingFee(
+            owner_user_id=user.id,
+            listing_type=ListingType.service,
+            listing_id=uuid.uuid4(),
+            listing_name="Test Placeholder Listing",
+            amount_paise=118_000,
+            currency="INR",
+            period_days=days,
+            utr=f"UTR{uuid.uuid4().hex[:12].upper()}",
+            payment_date=now,
+            receipt_path="receipts/test-placeholder.pdf",
+            receipt_filename="test-placeholder.pdf",
+            status=ListingFeeStatus.VERIFIED,
+            submitted_at=now,
+            decided_at=now,
+            starts_at=now,
+            expires_at=now + timedelta(days=days),
+        )
+    )
+    db.commit()

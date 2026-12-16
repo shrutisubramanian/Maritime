@@ -33,6 +33,7 @@ router = APIRouter(prefix="/admin/payments", tags=["Admin Payments"])
 
 def _serialize_pending(db: Session, payment) -> PendingPaymentItem:
     from app.models.access_token import Organization
+    from app.models.profile import Profile, VerificationStatus
     from app.models.subscription import Subscription, SubscriptionStatus
 
     organization = (
@@ -49,6 +50,17 @@ def _serialize_pending(db: Session, payment) -> PendingPaymentItem:
     )
     submitter = None
     submitter_email = None
+    # Stage 1 gate, surfaced so the approver knows why a decision would be
+    # refused: account details must be approved before the payment is reviewed.
+    profile = (
+        db.query(Profile).filter(Profile.user_id == payment.owner_user_id).first()
+        if payment.owner_user_id
+        else None
+    )
+    owner_account_verified = bool(
+        profile is not None
+        and profile.verification_status == VerificationStatus.verified
+    )
     if payment.submitted_by is not None:
         submitter_user = db.query(User).filter(User.id == payment.submitted_by).first()
         if submitter_user is not None:
@@ -78,6 +90,7 @@ def _serialize_pending(db: Session, payment) -> PendingPaymentItem:
         id=str(payment.id),
         owner_user_id=str(payment.owner_user_id) if payment.owner_user_id else None,
         owner_email=owner.email if owner else None,
+        owner_account_verified=owner_account_verified,
         plan_change=plan_change,
         organization_id=str(payment.organization_id) if payment.organization_id else None,
         organization_name=organization.name if organization else None,

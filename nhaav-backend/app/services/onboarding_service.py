@@ -45,9 +45,12 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.middleware.auth_guard import get_current_user
 from app.models.document import Document
+from app.models.listing_fee import ListingFee, ListingFeeStatus
 from app.models.payment import Payment, PaymentStatus
 from app.models.profile import Profile, VerificationStatus
+from app.models.service import Service, ServiceListingStatus
 from app.models.subscription import Subscription, SubscriptionStatus
+from app.models.supply_listing import SupplyListing, SupplyListingStatus
 from app.models.user import User, UserRole
 
 
@@ -75,6 +78,11 @@ class OnboardingService:
         exempt from everything.
         """
         return user.role == UserRole.client
+
+    @staticmethod
+    def requires_listing_payment(user: User) -> bool:
+        """Vendors pay per listing: their money buys showcase time, not passes."""
+        return user.role in (UserRole.provider, UserRole.supplier)
 
     #: The fields a profile must carry before the account is reviewable. The
     #: keys are the API field names, so the UI can map them to its own labels.
@@ -122,6 +130,69 @@ class OnboardingService:
         )
 
     @staticmethod
+    def has_pending_listing_payment(db: Session, user: User) -> bool:
+        """A listing transfer is submitted and waiting for an admin decision."""
+        return (
+            db.query(ListingFee.id)
+            .filter(
+                ListingFee.owner_user_id == user.id,
+                ListingFee.status == ListingFeeStatus.SUBMITTED,
+            )
+            .first()
+            is not None
+        )
+
+    @staticmethod
+    def has_live_listing(db: Session, user: User, now: Optional[datetime] = None) -> bool:
+        """True while a listing of this vendor has a PAID showcase window running.
+
+        Either representation counts, because both mean the same thing: money
+        was verified for a placement. A VERIFIED fee whose window is running, or
+        the approved listing carrying that window (see
+        ``ListingFeeService.publish_if_ready``).
+        """
+        now = now or datetime.utcnow()
+        fee_live = (
+            db.query(ListingFee.id)
+            .filter(
+                ListingFee.owner_user_id == user.id,
+                ListingFee.status == ListingFeeStatus.VERIFIED,
+                ListingFee.expires_at.isnot(None),
+                ListingFee.expires_at > now,
+            )
+            .first()
+            is not None
+        )
+        if fee_live:
+            return True
+
+        service_live = (
+            db.query(Service.id)
+            .filter(
+                Service.provider_id == user.id,
+                Service.status == ServiceListingStatus.approved,
+                Service.expires_at.isnot(None),
+                Service.expires_at > now,
+            )
+            .first()
+            is not None
+        )
+        if service_live:
+            return True
+
+        return (
+            db.query(SupplyListing.id)
+            .filter(
+                SupplyListing.supplier_id == user.id,
+                SupplyListing.status == SupplyListingStatus.approved,
+                SupplyListing.expires_at.isnot(None),
+                SupplyListing.expires_at > now,
+            )
+            .first()
+            is not None
+        )
+
+    @staticmethod
     def has_active_subscription(db: Session, user: User, now: Optional[datetime] = None) -> bool:
         now = now or datetime.utcnow()
         return (
@@ -144,18 +215,77 @@ class OnboardingService:
         verification = OnboardingService.verification_status(db, user)
         verification_approved = verification == VerificationStatus.verified
         subscription_active = OnboardingService.has_active_subscription(db, user)
+        listing_required = OnboardingService.requires_listing_payment(user)
+        listing_active = listing_required and OnboardingService.has_live_listing(db, user)
+        listing_submitted = (
+            listing_required
+            and not listing_active
+            and OnboardingService.has_pending_listing_payment(db, user)
+        )
         documents = OnboardingService.documents_count(db, user)
         email_verified = bool(user.is_verified)
         payment_required = OnboardingService.requires_payment(user)
         payment_submitted = payment_required and OnboardingService.has_pending_payment(db, user)
         profile_completed, profile_missing = OnboardingService.profile_state(db, user)
 
-        # Two gates: admin-approved verification (everyone) and a paid platform
-        # fee (clients only — vendors buy listing showcase time instead).
-        payment_gate_open = subscription_active or not payment_required
+        # Two gates: admin-approved ACCOUNT DETAILS (everyone) and a verified
+        # payment — the platform fee for a client, a paid listing window for a
+        # vendor. Neither alone opens the marketplace.
+        payment_gate_open = (
+            (subscription_active or not payment_required)
+            and (listing_active or not listing_required)
+        )
         marketplace_unlocked = is_admin or (
             email_verified and verification_approved and payment_gate_open
         )
+
+        # Payment half of the gate, whichever surface this role pays on.
+        payment_approved = subscription_active if payment_required else listing_active
+        if not (payment_required or listing_required):
+            payment_approved = True
+
+        # The newest transfer this role actually submits, so the UI can say
+        # "pending", "approved" or "rejected — and why" without another call.
+        payment_row = None
+        if payment_required:
+            payment_row = (
+                db.query(Payment)
+                .filter(Payment.owner_user_id == user.id)
+                .order_by(Payment.created_at.desc())
+                .first()
+            )
+        elif listing_required:
+            payment_row = (
+                db.query(ListingFee)
+                .filter(ListingFee.owner_user_id == user.id)
+                .order_by(ListingFee.created_at.desc())
+                .first()
+            )
+        if payment_approved:
+            payment_status = "approved"
+        elif payment_row is not None:
+            raw = payment_row.status.value.lower()
+            payment_status = {
+                "submitted": "pending",
+                "pending": "pending",
+                "verified": "approved",
+                "rejected": "rejected",
+                "cancelled": "none",
+            }.get(raw, "none")
+        else:
+            payment_status = "none"
+
+        reasons: list[str] = []
+        if not email_verified:
+            reasons.append("email_unverified")
+        if not verification_approved:
+            reasons.append("account_details_pending")
+        if payment_required and not subscription_active:
+            reasons.append("payment_pending" if payment_submitted else "payment_required")
+        if listing_required and not listing_active:
+            reasons.append(
+                "listing_payment_pending" if listing_submitted else "listing_payment_required"
+            )
 
         if marketplace_unlocked:
             next_step = "done"
@@ -175,26 +305,51 @@ class OnboardingService:
                 # Paperwork is in but the fee is unpaid: the admin cannot approve
                 # a client without the transfer, so paying IS the next action.
                 next_step = "pay_subscription"
+            elif listing_required and not listing_active and not listing_submitted:
+                # A vendor's account details are in; what it buys next is the
+                # showcase window for one of its listings.
+                next_step = "pay_listing"
             else:
                 # Either the payment is submitted (review) or the account is a
                 # vendor, whose approval is document-only.
                 next_step = "awaiting_review"
         else:
             # Approved but nothing paid/active: a lapsed or rejected fee.
-            next_step = "pay_subscription"
+            next_step = "pay_subscription" if payment_required else "pay_listing"
 
         return {
             "email_verified": email_verified,
             "verification_status": verification.value if verification is not None else "not_started",
             "verification_approved": verification_approved,
+            "account_verified": verification_approved,
             "documents_count": documents,
             "profile_completed": profile_completed,
             "profile_missing": profile_missing,
             "subscription_active": subscription_active,
             "payment_required": payment_required,
             "payment_submitted": payment_submitted,
+            # Vendors: the paid showcase window is their half of the gate.
+            "listing_payment_required": listing_required,
+            "listing_payment_active": listing_active,
+            "listing_payment_submitted": listing_submitted,
+            # Whichever payment surface this role uses, is that half approved?
+            "payment_approved": payment_approved,
+            "payment_status": payment_status,
+            "payment_rejection_reason": (
+                payment_row.rejection_reason
+                if payment_row is not None and payment_status == "rejected"
+                else None
+            ),
+            "account_rejection_reason": (
+                (db.query(Profile).filter(Profile.user_id == user.id).first().profile_metadata or {})
+                .get("verification_reason")
+                if verification == VerificationStatus.rejected
+                else None
+            ),
             "marketplace_unlocked": marketplace_unlocked,
             "next_step": next_step,
+            # Why the account is still restricted, in a fixed order.
+            "restriction_reasons": reasons,
             "is_admin": is_admin,
             "locked_home": OnboardingService.LOCKED_HOME,
         }
@@ -213,8 +368,14 @@ class OnboardingService:
             "or jobs."
             if state["payment_required"]
             else (
-                "Your account must be verified and approved by an admin "
-                "before you can use the marketplace, requests or jobs."
+                "Your account must be verified and approved by an admin, and a "
+                "listing payment verified, before you can use the marketplace, "
+                "requests or jobs."
+                if state["listing_payment_required"]
+                else (
+                    "Your account must be verified and approved by an admin "
+                    "before you can use the marketplace, requests or jobs."
+                )
             )
         )
         raise HTTPException(
@@ -223,6 +384,7 @@ class OnboardingService:
                 "code": "onboarding_incomplete",
                 "message": message,
                 "next_step": state["next_step"],
+                "reasons": state["restriction_reasons"],
             },
         )
 

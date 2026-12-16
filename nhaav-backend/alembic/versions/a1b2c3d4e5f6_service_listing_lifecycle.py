@@ -30,6 +30,11 @@ service_listing_status_enum = sa.Enum(
 
 
 def upgrade() -> None:
+    # PostgreSQL: a new enum type used by ADD COLUMN must be created explicitly.
+    bind = op.get_bind()
+    if bind.dialect.name == 'postgresql':
+        service_listing_status_enum.create(bind, checkfirst=True)
+
     with op.batch_alter_table('services', schema=None) as batch_op:
         batch_op.add_column(
             sa.Column(
@@ -42,10 +47,18 @@ def upgrade() -> None:
         batch_op.create_index('ix_services_status', ['status'])
 
     # Backfill: anything already public becomes approved.
-    op.execute("UPDATE services SET status = 'approved' WHERE is_active = 1")
+    # `is_active = 1` is rejected by PostgreSQL (boolean = integer).
+    op.execute("UPDATE services SET status = 'approved' WHERE is_active = true")
 
 
 def downgrade() -> None:
     with op.batch_alter_table('services', schema=None) as batch_op:
         batch_op.drop_index('ix_services_status')
         batch_op.drop_column('status')
+
+    # PostgreSQL leaves a native enum type behind when its last column goes;
+    # dropping it here keeps `downgrade base` a true teardown so a rebuild can
+    # recreate the same type name.
+    bind = op.get_bind()
+    if bind.dialect.name == 'postgresql':
+        service_listing_status_enum.drop(bind, checkfirst=True)

@@ -38,9 +38,14 @@ from app.models.service_category import ServiceCategory
 from app.models.user import User, UserRole
 from entitlement_helpers import grant_marketplace_access
 
-SQLALCHEMY_DATABASE_URL = "sqlite:///./test_company_discovery_company_first.db"
-engine = create_engine(SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False})
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+# The database is a temporary file under pytest's tmp_path_factory. The engine
+# and the session factory are bound to it inside setup_db, before seeding, so no
+# engine exists at import time and the protected
+# ./test_company_discovery_company_first.db file is never opened, changed or
+# deleted.
+TMP_DB_NAME = "company_discovery_company_first_test.db"
+engine = None  # type: ignore[assignment]
+TestingSessionLocal = None  # type: ignore[assignment]
 
 
 def override_get_db():
@@ -51,24 +56,42 @@ def override_get_db():
         db.close()
 
 
-app.dependency_overrides[get_db] = override_get_db
-
-
 @pytest.fixture(scope="module", autouse=True)
-def setup_db():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    yield
-    Base.metadata.drop_all(bind=engine)
+def setup_db(tmp_path_factory):
+    global engine, TestingSessionLocal
 
+    # Read before anything is installed, so teardown restores the exact previous
+    # state, including "there was no override".
+    _MISSING = object()
+    previous = app.dependency_overrides.get(get_db, _MISSING)
 
-@pytest.fixture(autouse=True)
-def _pin_app_db():
-    prev = app.dependency_overrides.get(get_db)
-    app.dependency_overrides[get_db] = override_get_db
-    yield
-    if prev is not None:
-        app.dependency_overrides[get_db] = prev
+    try:
+        db_path = tmp_path_factory.mktemp("company_discovery") / TMP_DB_NAME
+        engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False},
+        )
+        TestingSessionLocal = sessionmaker(
+            autocommit=False, autoflush=False, bind=engine
+        )
+        Base.metadata.create_all(bind=engine)
+        # Installed here, before any TestClient request, never at import time.
+        app.dependency_overrides[get_db] = override_get_db
+
+        yield
+    finally:
+        try:
+            if previous is _MISSING:
+                app.dependency_overrides.pop(get_db, None)
+            else:
+                app.dependency_overrides[get_db] = previous
+        finally:
+            try:
+                if engine is not None:
+                    engine.dispose()
+            finally:
+                engine = None
+                TestingSessionLocal = None
 
 
 @pytest.fixture(scope="module")

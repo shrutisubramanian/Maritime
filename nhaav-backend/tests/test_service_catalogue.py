@@ -105,7 +105,12 @@ def test_grouped_endpoint_returns_the_canonical_order():
     db.close()
 
 
-def test_provider_dropdown_uses_the_same_groups_and_retires_unassigned_legacy():
+def test_provider_dropdown_uses_the_same_groups_and_preserves_unassigned_legacy():
+    """Seeding adds the catalogue's groups but retires nothing (Implementation 1B).
+
+    Retiring a category is an explicit admin operation, so an unassigned legacy
+    category survives a seed run and stays selectable.
+    """
     db = _db()
     for group, names in SERVICE_CATALOGUE:
         for name in names:
@@ -123,6 +128,6 @@ def test_provider_dropdown_uses_the_same_groups_and_retires_unassigned_legacy():
     names = {category.name for category in categories}
 
     assert REQUIRED_GROUPS <= names
-    assert "Legacy Repairs" not in names
-    assert db.get(VendorCategory, legacy.id).is_active is False
+    assert "Legacy Repairs" in names
+    assert db.get(VendorCategory, legacy.id).is_active is True
     db.close()

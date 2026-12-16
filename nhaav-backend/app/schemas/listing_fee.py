@@ -15,6 +15,11 @@ class ListingFeePlan(BaseModel):
 
     code: str
     label: str
+    #: Base price before tax (100000 = ₹1,000 / 1000000 = ₹10,000).
+    base_amount_paise: Optional[int] = None
+    gst_rate_percent: Optional[int] = None
+    gst_amount_paise: Optional[int] = None
+    #: TOTAL payable, GST included.
     amount_paise: int
     period_days: int
 
@@ -31,7 +36,11 @@ class ListingFeeInstructionsResponse(BaseModel):
     account_type: Optional[str] = None
     instructions: Optional[str] = None
     currency: str
+    #: The default plan's total payable (base + GST).
     amount_paise: int
+    base_amount_paise: Optional[int] = None
+    gst_rate_percent: Optional[int] = None
+    gst_amount_paise: Optional[int] = None
     period_days: int
     plans: List[ListingFeePlan] = []
 
@@ -42,7 +51,11 @@ class ListingFeeItem(BaseModel):
     listing_type: str
     listing_id: str
     listing_name: str
+    #: The amount actually transferred: base + GST.
     amount_paise: int
+    base_amount_paise: Optional[int] = None
+    gst_rate_percent: Optional[int] = None
+    gst_amount_paise: Optional[int] = None
     currency: str
     period_days: int
     # Which showcase plan this payment bought: `month` (1 month) or `year`

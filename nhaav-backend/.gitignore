@@ -43,3 +43,11 @@ receipts/
 
 # Test and server logs (pytest_*.log, api*.log, vite*.log) are local evidence.
 *.log
+
+# Local test upload fixtures (never commit; contain private sample documents)
+uploads_local_test/
+uploads_local_test/**
+
+# Local test cache and artifacts
+.pytest_cache/
+.pytest_cache/**

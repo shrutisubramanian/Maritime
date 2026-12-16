@@ -4,7 +4,7 @@ Prepared from source inspection on **2026-11-04**. Nothing in this checklist was
 executed against production. Values in `<ANGLE_BRACKETS>` are placeholders; no
 secret belongs in this file, in Git, in the frontend bundle, or in logs.
 
-Current verified Alembic head: **`f1a2b3c4d5e6`** (single head).
+Current verified Alembic head: **`b7c1d2e3f4a5`** (single head).
 
 ---
 
@@ -48,7 +48,7 @@ DATABASE_URL=postgresql://<USER>:<PASSWORD>@<DIRECT-HOST>:5432/<DB>?sslmode=requ
       has been tested.
 - [ ] Monitoring covers connections, storage, slow queries, lock waits, and
       replication/HA status if applicable.
-- [ ] `alembic current` on the target prints `f1a2b3c4d5e6` before traffic.
+- [ ] `alembic current` on the target prints `b7c1d2e3f4a5` before traffic.
 - [ ] Read-only inspection has been run and archived; no unexpected duplicate
       live UTRs and no orphan access rows.
 
@@ -182,9 +182,10 @@ SUPPORT_EMAIL=<SUPPORT-INBOX>
 
 ## 6. Trusted proxy headers and source-IP limits
 
-Current default: **`TRUST_PROXY_HEADERS=true`**. `client_ip()` trusts
-`X-Real-IP`, then the first `X-Forwarded-For` hop, without checking the socket
-peer or validating the value as an IP.
+Current default: **`TRUST_PROXY_HEADERS=false`** (see `app/config.py`: `os.getenv("TRUST_PROXY_HEADERS", "false")`). `client_ip()` trusts
+`X-Real-IP`, then the first `X-Forwarded-For` hop, only when this is explicitly
+enabled; the default refuses proxy headers so per-IP rate limits cannot be
+bypassed by a direct client.
 
 - [ ] The actual edge/proxy topology is documented: which component terminates
       TLS, and whether it **overwrites** `X-Real-IP` / appends to

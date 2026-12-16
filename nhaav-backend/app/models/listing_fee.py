@@ -79,6 +79,21 @@ class ListingFee(Base):
             sqlite_where=text("status IN ('PENDING', 'SUBMITTED', 'VERIFIED')"),
             postgresql_where=text("status IN ('PENDING', 'SUBMITTED', 'VERIFIED')"),
         ),
+        # ONE OPEN PAYMENT PER LISTING, enforced by the database. Two requests
+        # racing on the same listing (different UTRs) would otherwise both pass
+        # the service-level check and record two payments for one placement.
+        #
+        # Deliberately scoped to PENDING/SUBMITTED: a VERIFIED, REJECTED or
+        # CANCELLED row never blocks the next placement, so an expired listing
+        # can be renewed and its history is what stops it, not this index.
+        Index(
+            "ux_listing_fees_open_listing",
+            "listing_type",
+            "listing_id",
+            unique=True,
+            sqlite_where=text("status IN ('PENDING', 'SUBMITTED')"),
+            postgresql_where=text("status IN ('PENDING', 'SUBMITTED')"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4, index=True)

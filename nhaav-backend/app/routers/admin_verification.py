@@ -253,26 +253,30 @@ def _field_completeness(docs: list[Document]) -> Optional[int]:
     return int(round(sum(scores) / len(scores)))
 
 
-def _approval_blockers(role: Optional[str], documents_submitted: bool, payment: Optional[Payment]) -> list[str]:
-    """Why an account is not approvable yet.
+def _approval_blockers(documents_submitted: bool) -> list[str]:
+    """Why the STAGE 1 (account details) approval is not possible yet.
 
-    CLIENT RULE: a client is approved only once its paperwork is in AND a
-    bank-transfer payment is awaiting verification — approving also issues the
-    purchased access passes, so approving without the money would hand out
-    passes for free.
-
-    VENDOR RULE: suppliers and service providers hold no passes and pay per
-    listing (₹1,000 for a month of showcase, ₹10,000 for a year), so their
-    account approval is document-only. Their money is verified in the listing-fee
-    queue, where the admin also picks the showcase period.
-
-    Admin accounts are not part of the verification queue at all (see
-    ``_VERIFIABLE_ROLES``).
+    Stage 1 is document-gated only, for every role. Money is stage 2 and is
+    reviewed separately, in that order — see the payment queue and
+    ``PaymentService.approve_payment``, which refuses a payment until the account
+    details are approved.
     """
+    return [] if documents_submitted else ["documents_required"]
+
+
+def _payment_blockers(
+    role: Optional[str],
+    approved: bool,
+    documents_submitted: bool,
+    payment: Optional[Payment],
+) -> list[str]:
+    """Why STAGE 2 (payment) cannot be decided yet, in review order."""
     blockers: list[str] = []
     if not documents_submitted:
         blockers.append("documents_required")
-    if role == UserRole.client.value and payment is None:
+    if not approved:
+        blockers.append("account_details_pending")
+    if role == UserRole.client.value and approved and payment is None:
         blockers.append("payment_required")
     return blockers
 
@@ -382,7 +386,8 @@ def _provider_item(
     completeness = _field_completeness(docs)
     role = user.role.value if user and user.role else None
     documents_submitted = len(docs) > 0
-    blockers = _approval_blockers(role, documents_submitted, payment)
+    blockers = _approval_blockers(documents_submitted)
+    approved = profile.verification_status == VerificationStatus.verified
 
     item = {
         "id": str(profile.id),
@@ -418,11 +423,44 @@ def _provider_item(
         "payment": _payment_item(payment) if payment is not None else None,
         "approval_blockers": blockers,
         "ready_for_approval": not blockers,
+        # The two review stages, kept separate so the console can show them
+        # independently (account details first, payment second).
+        "account_details_status": profile.verification_status.value,
+        "account_details_approved": approved,
+        "payment_stage_available": approved,
+        "payment_blockers": _payment_blockers(
+            role, approved, documents_submitted, payment
+        ),
     }
 
     if detail:
         item.update(_review_summary(db, profile))
+        onboarding = OnboardingService.status(db, profile.user)
+        latest_payment = (
+            db.query(Payment)
+            .filter(Payment.owner_user_id == profile.user_id)
+            .order_by(Payment.created_at.desc())
+            .first()
+        )
         item.update({
+            # The whole gate, as the account itself sees it.
+            "marketplace_unlocked": onboarding["marketplace_unlocked"],
+            "restriction_reasons": onboarding["restriction_reasons"],
+            "listing_payment_active": onboarding["listing_payment_active"],
+            "latest_payment": (
+                {
+                    **_payment_item(latest_payment),
+                    "status": latest_payment.status.value,
+                    "rejection_reason": latest_payment.rejection_reason,
+                    "verified_at": (
+                        latest_payment.verified_at.isoformat()
+                        if latest_payment.verified_at
+                        else None
+                    ),
+                }
+                if latest_payment is not None
+                else None
+            ),
             "country": country,
             "badge_label": profile.badge_label,
             "ocr_confidence": completeness,
@@ -496,11 +534,10 @@ def verification_stats(
         else:
             counts["pending"] += count
 
-    # "Ready to approve": the rows this section's reviewer can clear right now.
-    # The two queues have different rules: a client needs paperwork AND a bank
-    # transfer awaiting verification (approving releases its passes), while a
-    # vendor is document-only because its money buys showcase time per listing.
-    def _ready(*, payment_required: bool) -> int:
+    # "Ready for account review": the rows this section can clear in STAGE 1
+    # right now — paperwork in, account details not yet approved. Stage 2 (the
+    # payment screenshot) is a separate queue decision and is never counted here.
+    def _ready() -> int:
         query = (
             db.query(func.count(Profile.id))
             .join(User, Profile.user_id == User.id)
@@ -510,24 +547,9 @@ def verification_stats(
                 Profile.user_id.in_(db.query(Document.user_id)),
             )
         )
-        if payment_required:
-            query = query.filter(
-                Profile.user_id.in_(
-                    db.query(Payment.owner_user_id).filter(
-                        Payment.status == PaymentStatus.SUBMITTED
-                    )
-                )
-            )
         return int(query.scalar() or 0)
 
-    scoped_set = set(scoped_roles)
-    counts["ready_for_approval"] = (
-        _ready(payment_required=True) if UserRole.client in scoped_set else 0
-    ) + (
-        _ready(payment_required=False)
-        if scoped_set & {UserRole.supplier, UserRole.provider}
-        else 0
-    )
+    counts["ready_for_approval"] = _ready()
     counts["scope"] = (
         "client" if scoped_roles == (UserRole.client,) else
         "vendor" if set(scoped_roles) == {UserRole.supplier, UserRole.provider} else
@@ -547,7 +569,7 @@ def list_providers(
     country: Optional[str] = Query(None),
     ready_only: bool = Query(
         False,
-        description="Only accounts whose paperwork is in AND whose payment is awaiting verification",
+        description="Only accounts whose paperwork is in and whose account details await approval",
     ),
     role: Optional[str] = Query(
         None,
@@ -593,19 +615,11 @@ def list_providers(
         )
 
     if ready_only:
-        # Runs in SQL so the paginated view stays exact. Paperwork is required for
-        # everyone; the bank transfer is required only for clients, whose approval
-        # issues the passes that payment bought. Vendors pay per listing instead.
+        # Runs in SQL so the paginated view stays exact. STAGE 1 readiness is
+        # paperwork only, for every role — the payment is a separate decision.
         query = query.filter(
             Profile.user_id.in_(db.query(Document.user_id)),
-            or_(
-                User.role != UserRole.client,
-                Profile.user_id.in_(
-                    db.query(Payment.owner_user_id).filter(
-                        Payment.status == PaymentStatus.SUBMITTED
-                    )
-                ),
-            ),
+            Profile.verification_status != VerificationStatus.verified,
         )
 
     # The remaining filters read values that only exist after a row is
@@ -696,6 +710,50 @@ def provider_action(
     action = (data.action or "").strip().lower()
     reason = (data.reason or "").strip() or None
 
+    # STAGE 1 — ACCOUNT DETAILS ONLY.
+    #
+    # Document-gated and payment-free: this is the decision the second stage
+    # depends on. It never approves money, so approving it cannot unlock the
+    # marketplace on its own.
+    if action in ("approve_account", "approve_details", "account_approve"):
+        user = profile.user
+        if user is not None and user.role == UserRole.admin:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Admin accounts are not part of the verification queue.",
+            )
+        if profile.verification_status == VerificationStatus.verified:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "already_approved",
+                    "message": "This account's details are already approved.",
+                },
+            )
+        docs = _documents_for(db, profile)
+        if not docs:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "documents_required",
+                    "message": "This account has not submitted any verification documents yet.",
+                },
+            )
+        ProfileService.verify_profile(db, profile_id, reviewer=_admin)
+        is_client = user is not None and user.role == UserRole.client
+        return {
+            "message": (
+                "Account details approved. Their payment screenshot can now be reviewed "
+                "in the Pending Payments queue."
+                if is_client
+                else "Account details approved. Their listing payments can now be reviewed "
+                "in the Listing Fees queue."
+            ),
+            "stage": "account_details",
+            "payment_id": None,
+            "passes_granted": None,
+        }
+
     if action in ("approve", "approved", "verify", "verified"):
         user = profile.user
         if user is not None and user.role == UserRole.admin:
@@ -738,8 +796,14 @@ def provider_action(
                     },
                 )
 
-            decision = PaymentService.approve_payment(db, _admin, payment.id)
-            ProfileService.verify_profile(db, profile_id, reviewer=_admin)
+            # ONE TRANSACTION: the payment decision, subscription activation,
+            # pack/passes AND the profile verification commit together or not at
+            # all. `allow_unverified_profile=True` folds stage 1 into this same
+            # unit, so an account can never end up payment-verified while its
+            # profile is left unverified.
+            decision = PaymentService.approve_payment(
+                db, _admin, payment.id, allow_unverified_profile=True
+            )
             passes = decision.get("total_passes")
             return {
                 "message": (
@@ -749,6 +813,7 @@ def provider_action(
                 ),
                 "payment_id": decision.get("payment_id"),
                 "passes_granted": passes,
+                "stage": "final",
             }
 
         # VENDOR RULE: document-only approval. Vendors have no passes and no
@@ -781,6 +846,7 @@ def provider_action(
                 "period they paid for."
             ),
             "passes_granted": None,
+            "stage": "final",
         }
     if action in ("reject", "rejected"):
         # A rejection without a reason is not reviewable by the account, so it
@@ -800,6 +866,62 @@ def provider_action(
         return {"message": "Provider marked under review."}
 
     raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unsupported action")
+
+
+@router.post(
+    "/reconcile-approvals",
+    summary="Repair accounts left payment-verified but not account-verified",
+)
+def reconcile_approvals(
+    dry_run: bool = Query(
+        True, description="Report only. Set false to apply the missing account decision."
+    ),
+    db: Session = Depends(get_db),
+    _admin: User = Depends(_require_admin),
+):
+    """Safe recovery path for records stranded by the old two-commit approval.
+
+    Before the transactional fix, approving a client verified the payment and
+    THEN the profile in a second commit. A failure between them left the account
+    payment-verified (subscription active, passes issued) with an unverified
+    profile — locked out permanently.
+
+    This finds exactly those accounts and, with ``dry_run=false``, applies the
+    missing account-details decision. Nothing else is written: no new payment, no
+    subscription, no extra passes. Only counts are returned.
+
+    TRANSACTION BOUNDARY (by design): each repair is its own transaction. The
+    loop is deliberately NOT one atomic unit — one bad record cannot roll back
+    the repairs already made, and re-running the endpoint is safe because the
+    filter excludes accounts that are already verified. Every individual repair
+    is exactly what a reviewer's approval writes: the status, the metadata stamp,
+    one audit row and one notification.
+
+    NOT COVERED HERE: a VERIFIED payment whose SUBSCRIPTION is still PENDING (a
+    different stranded shape). That needs a payment-level reconciliation and is
+    intentionally not folded into this profile-level endpoint; see the runbook.
+    """
+    stranded = (
+        db.query(Profile)
+        .join(Payment, Payment.owner_user_id == Profile.user_id)
+        .filter(
+            Payment.status == PaymentStatus.VERIFIED,
+            Profile.verification_status != VerificationStatus.verified,
+        )
+        .distinct()
+        .all()
+    )
+
+    repaired = 0
+    if not dry_run:
+        for profile in stranded:
+            owner = profile.user
+            if owner is not None and owner.role == UserRole.admin:
+                continue
+            ProfileService.verify_profile(db, profile.id, reviewer=_admin)
+            repaired += 1
+
+    return {"dry_run": dry_run, "stranded": len(stranded), "repaired": repaired}
 
 
 @router.get(

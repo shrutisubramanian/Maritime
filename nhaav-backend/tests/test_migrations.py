@@ -36,12 +36,14 @@ ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
 
 # Revision chain (see alembic/versions). There is exactly one head.
 OLD_HEAD = "3f3cfac91e8a"          # documents.name / extracted_text added
-PRE_HEAD = "b1c9d2e3f4a5"          # immediate parent of HEAD
-HEAD = "f1a2b3c4d5e6"              # repaired ACTIVE-pass partial unique indexes
+PRE_HEAD = "f1a2b3c4d5e6"          # below HEAD (PG/no-op and unique-index steps are additive)
+HEAD = "b7c1d2e3f4a5"              # one open listing payment per listing
 
 # Exact schema produced by `alembic upgrade head` on SQLite.
 EXPECTED_TABLES = {
-    "access_packs", "access_tokens", "alembic_version", "bank_credits", "documents",
+    "access_packs", "access_tokens", "alembic_version", "bank_credits",
+    "company_identities", "documents", "identity_verification_documents",
+    "identity_verifications",
     "favorite_providers", "jobs", "listing_fees", "moderation_audit_logs",
     "notifications", "organizations", "password_reset_codes",
     "payment_audit_logs", "payments", "ports", "profile_subcategories",
@@ -194,11 +196,39 @@ def test_head_schema_has_reconciled_columns_and_constraints(tmp_path):
         c["name"] for c in insp.get_unique_constraints("services")
     }
 
+    # Dual-identity foundation: the company identity table and the CHECK
+    # constraints that make the database (not just Python) reject values outside
+    # the declared members.
+    assert {
+        "profile_id", "identity_type", "status", "origin", "created_at", "updated_at",
+    } <= cols("company_identities")
+    assert {
+        "ck_company_identities_identity_type",
+        "ck_company_identities_status",
+        "ck_company_identities_origin",
+    } <= {c["name"] for c in insp.get_check_constraints("company_identities")}
+
+    # Identity-specific verification: one trail per company identity, with the
+    # database refusing an unknown state and a second OPEN request.
+    assert {
+        "ck_identity_verifications_status",
+    } <= {c["name"] for c in insp.get_check_constraints("identity_verifications")}
+    open_index = {
+        i["name"]: i["unique"] for i in insp.get_indexes("identity_verifications")
+    }
+    assert bool(open_index.get("ux_identity_verifications_open")) is True
+
     # The partial unique index that makes one live quote per provider/request
     # deterministic is created by HEAD.
     quote_indexes = {i["name"]: i["unique"] for i in insp.get_indexes("quotes")}
     # SQLite's inspector reports uniqueness as 1/0; PostgreSQL reports bool.
     assert bool(quote_indexes.get("uq_quotes_provider_request_live")) is True
+
+    # One OPEN listing payment per listing: the database, not only the service
+    # SELECT, refuses a second SUBMITTED/PENDING fee for the same placement.
+    fee_indexes = {i["name"]: i["unique"] for i in insp.get_indexes("listing_fees")}
+    assert bool(fee_indexes.get("ux_listing_fees_open_listing")) is True
+    assert bool(fee_indexes.get("ux_listing_fees_live_utr")) is True
 
     # Obsolete create_all-era admin tables are neither present nor expected.
     assert not (OBSOLETE_CREATE_ALL_TABLES & set(insp.get_table_names()))

@@ -40,7 +40,7 @@ from app.models.profile_visibility import (
     ProfileVisibilityStatus,
 )
 from app.models.service import Service
-from app.models.supply_listing import SupplyListing
+from app.models.supply_listing import SupplyListing, SupplyListingStatus
 from app.models.user import User, UserRole
 from app.services.payment_service import PaymentService
 from app.services.storage_service import (
@@ -167,6 +167,7 @@ class ProfileVisibilityService:
                 db.query(SupplyListing.expires_at)
                 .filter(
                     SupplyListing.supplier_id == profile.user_id,
+                    SupplyListing.status == SupplyListingStatus.approved,
                     SupplyListing.expires_at.isnot(None),
                     SupplyListing.expires_at > now,
                 )
@@ -266,6 +267,7 @@ class ProfileVisibilityService:
                 db.query(SupplyListing.supplier_id, SupplyListing.expires_at)
                 .filter(
                     SupplyListing.supplier_id.in_(supplier_ids),
+                    SupplyListing.status == SupplyListingStatus.approved,
                     SupplyListing.expires_at.isnot(None),
                     SupplyListing.expires_at > now,
                 )

@@ -42,9 +42,13 @@ from app.services.profile_visibility_service import ProfileVisibilityService
 from app.services.subscription_service import SubscriptionService
 from app.utils.password import hash_password
 
-DB_URL = "sqlite:///./test_bank_credit_utr.db"
-engine = create_engine(DB_URL, connect_args={"check_same_thread": False, "timeout": 30})
-Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+# The database is a temporary file under pytest's tmp_path_factory. The engine
+# and the session factory are bound to it inside setup_db, before seeding, so no
+# engine exists at import time and the fixed ./test_bank_credit_utr.db file is
+# never created, opened or used.
+TMP_DB_NAME = "bank_credit_utr_test.db"
+engine = None  # type: ignore[assignment]
+Session = None  # type: ignore[assignment]
 
 CLIENT_EMAIL = "credit.client@nhaav.com"
 PROVIDER_EMAIL = "credit.provider@nhaav.com"
@@ -60,44 +64,62 @@ class _FakeUpload:
 
 
 @pytest.fixture(scope="module", autouse=True)
-def setup_db():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)  # includes ux_bank_credits_live_utr
+def setup_db(tmp_path_factory):
+    global engine, Session
 
+    # Tracked before the try, so cleanup always knows what to restore and remove.
     original_dir = settings.PAYMENT_RECEIPTS_DIR
-    receipts_dir = tempfile.mkdtemp(prefix="bank-credit-receipts-")
-    settings.PAYMENT_RECEIPTS_DIR = receipts_dir
+    receipts_dir = None
 
-    db = Session()
     try:
-        client = User(email=CLIENT_EMAIL, password_hash=hash_password(PASSWORD),
-                      role=UserRole.client, is_verified=True)
-        provider = User(email=PROVIDER_EMAIL, password_hash=hash_password(PASSWORD),
-                        role=UserRole.provider, is_verified=True)
-        admin = User(email=ADMIN_EMAIL, password_hash=hash_password(PASSWORD),
-                     role=UserRole.admin, is_verified=True)
-        db.add_all([client, provider, admin])
-        db.commit()
-        db.add_all([
-            Profile(user_id=client.id, company_name="Credit Client Co"),
-            Profile(user_id=provider.id, company_name="Credit Provider Co"),
-        ])
-        db.add(Service(provider_id=provider.id, name="Credit Listing",
-                       category="Repairs", is_active=True))
-        db.commit()
-        SubscriptionService.seed_plans(db)
-        db.commit()
+        db_path = tmp_path_factory.mktemp("bank_credit_utr") / TMP_DB_NAME
+        engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False, "timeout": 30},
+        )
+        Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+        Base.metadata.create_all(bind=engine)  # includes ux_bank_credits_live_utr
+
+        receipts_dir = tempfile.mkdtemp(prefix="bank-credit-receipts-")
+        settings.PAYMENT_RECEIPTS_DIR = receipts_dir
+
+        db = Session()
+        try:
+            client = User(email=CLIENT_EMAIL, password_hash=hash_password(PASSWORD),
+                          role=UserRole.client, is_verified=True)
+            provider = User(email=PROVIDER_EMAIL, password_hash=hash_password(PASSWORD),
+                            role=UserRole.provider, is_verified=True)
+            admin = User(email=ADMIN_EMAIL, password_hash=hash_password(PASSWORD),
+                         role=UserRole.admin, is_verified=True)
+            db.add_all([client, provider, admin])
+            db.commit()
+            db.add_all([
+                Profile(user_id=client.id, company_name="Credit Client Co"),
+                Profile(user_id=provider.id, company_name="Credit Provider Co"),
+            ])
+            db.add(Service(provider_id=provider.id, name="Credit Listing",
+                           category="Repairs", is_active=True))
+            db.commit()
+            SubscriptionService.seed_plans(db)
+            db.commit()
+        finally:
+            db.close()
+
+        yield
     finally:
-        db.close()
-
-    yield
-
-    settings.PAYMENT_RECEIPTS_DIR = original_dir
-    import shutil
-    shutil.rmtree(receipts_dir, ignore_errors=True)
-    engine.dispose()
-    if os.path.exists("./test_bank_credit_utr.db"):
-        os.remove("./test_bank_credit_utr.db")
+        # Runs even when schema creation, seeding or a test fails.
+        try:
+            settings.PAYMENT_RECEIPTS_DIR = original_dir
+            if receipts_dir is not None:
+                import shutil
+                shutil.rmtree(receipts_dir, ignore_errors=True)
+        finally:
+            try:
+                if engine is not None:
+                    engine.dispose()
+            finally:
+                engine = None
+                Session = None
 
 
 def _purchase(utr: str):

@@ -26,11 +26,31 @@ from app.services.admin_audit import (
     ENTITY_DOCUMENT,
     record_decision,
 )
-from app.services.ocr_service import process_document
+from app.services.ocr_service import (
+    CONFIDENCE_REASON,
+    DocumentUnreadableError,
+    process_document,
+    validate_document_structure,
+)
 from app.database import SessionLocal
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+
+# Safe, account-facing reasons stored with a failed document. They never carry
+# parser exception text.
+PROCESSING_FAILED_REASON = (
+    "The file could not be read automatically. Please check the file and upload "
+    "a readable copy."
+)
+PROCESSING_CRASH_REASON = (
+    "The document was saved, but automatic processing could not run. It will be "
+    "reviewed manually."
+)
+MANUAL_REVIEW_REASON = (
+    "The file was read, but it could not be identified for automatic extraction. "
+    "It has been saved for manual review."
+)
 
 
 def _get_category(doc_type: str) -> str:
@@ -77,6 +97,17 @@ class DocumentService:
         # itself: the filename and the browser's Content-Type are both
         # attacker-supplied. Raises 415 / 400 before anything is stored.
         extension = validate_upload(original_name, content)
+
+        # A file with a valid header but an unreadable body (e.g. a corrupt
+        # PDF) is refused here, before anything is stored: a clear error for
+        # the account and no orphaned storage object or document row.
+        try:
+            validate_document_structure(extension, content)
+        except DocumentUnreadableError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            )
 
         # A server-generated key: the uploaded filename never appears in it, so
         # two people uploading "invoice.pdf" cannot collide and a crafted name
@@ -126,6 +157,7 @@ class DocumentService:
         # clients received an empty payload and never saw their own result.
         if document_type != DocumentType.other:
             result = None
+            processing_crashed = False
             try:
                 # Parsers need a real file. The local backend hands over the
                 # object itself; an object store downloads it to a temp copy
@@ -138,6 +170,7 @@ class DocumentService:
                 # A crashing extractor must not fail the upload or the row:
                 # the document stays pending and recoverable.
                 logger.exception("OCR failed for document %s", document.id)
+                processing_crashed = True
 
             if result is not None:
                 try:
@@ -147,6 +180,25 @@ class DocumentService:
                     logger.exception("Could not store extraction for %s", document.id)
                     db.rollback()
                 db.refresh(document)
+            elif processing_crashed:
+                # Record that automatic processing did not run, so neither the
+                # upload response nor the document list claims it did. The row
+                # stays pending and the stored file stays referenced.
+                try:
+                    document.ocr_extracted_data = {
+                        "fields": {},
+                        "missing_fields": [],
+                        "confidence_available": False,
+                        "confidence_reason": CONFIDENCE_REASON,
+                        "field_completion_rate": 0.0,
+                        "processing_failed": True,
+                        "review_reason": PROCESSING_CRASH_REASON,
+                    }
+                    db.commit()
+                except Exception:
+                    logger.exception("Could not store processing state for %s", document.id)
+                    db.rollback()
+                db.refresh(document)
 
         return document
 
@@ -154,7 +206,32 @@ class DocumentService:
     def _apply_extraction(document: Document, result: dict) -> None:
         """Write an extraction result onto the row (caller commits)."""
         if result.get("status") == "error":
-            # The file could not be read as its declared type; an admin decides.
+            if result.get("error_code") == "unrecognized_type":
+                # The file was read fine; it just needs a human to classify
+                # it. Manual review, not rejection.
+                document.ocr_extracted_data = {
+                    "fields": {},
+                    "missing_fields": [],
+                    "confidence_available": False,
+                    "confidence_reason": CONFIDENCE_REASON,
+                    "field_completion_rate": 0.0,
+                    "requires_manual_review": True,
+                    "review_reason": MANUAL_REVIEW_REASON,
+                }
+                document.verification_status = DocumentStatus.pending
+                return
+
+            # The file could not be processed automatically. Keep a safe
+            # rejection reason on the record; never store the parser's message.
+            document.ocr_extracted_data = {
+                "fields": {},
+                "missing_fields": [],
+                "confidence_available": False,
+                "confidence_reason": CONFIDENCE_REASON,
+                "field_completion_rate": 0.0,
+                "processing_failed": True,
+                "rejection_reason": PROCESSING_FAILED_REASON,
+            }
             document.verification_status = DocumentStatus.rejected
             return
 

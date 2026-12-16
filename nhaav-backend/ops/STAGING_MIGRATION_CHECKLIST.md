@@ -5,9 +5,8 @@ verify it before any production decision. This document does not authorize
 running anything against production. Production schema changes need their own
 approval, backup proof and maintenance window.
 
-Current Alembic head in this repository: `f1a2b3c4d5e6` (`Repair the active-pass
-index predicate`). The parent revision is `c6d7e8f9a0b1` (`One live quote per
-provider per request`). The local SQLite database is at the new head.
+Current Alembic head in this repository: `b7c1d2e3f4a5` (`one open listing payment per listing`).
+The immediate parent revision is `a8b9c0d1e2f3` (`identity verification`). The local SQLite database is at the new head.
 
 The newest revision deletes duplicate `active` rows (keeping the one with the
 latest expiry, re-pointing nothing else) and rebuilds both partial unique
@@ -25,9 +24,18 @@ its DELETE before running it against a real project.
       connection; `?sslmode=require` is expected.
 - [ ] The staging database is either empty or a **restored copy** of production
       taken after the last known-good backup. Never point this at production.
+- [ ] **If the staging database is a restored copy of the LEGACY production
+      schema** (nine tables, no `alembic_version`), do **not** run
+      `alembic upgrade head`: it would run the 2A/2B identity backfills against
+      empty tables and they would never run again. Use the legacy sequence from
+      `ops/POSTGRES_MIGRATION_RUNBOOK.md` §5 instead — `alembic upgrade
+      f2b3c4d5e6a7` → `migrate_legacy.py` (with `--confirm-target`) →
+      `validate_migration.py` (`legacy-copy`) → `alembic upgrade head` →
+      `validate_migration.py --stage final`. This checklist's `upgrade head`
+      steps below apply to an empty project or an already-stamped one.
 - [ ] A fresh backup/snapshot exists and its restore has been tested once.
 - [ ] `python -m alembic heads` on the release commit prints exactly one head:
-      `f1a2b3c4d5e6`.
+      `b7c1d2e3f4a5`.
 - [ ] The application image/commit to be tested is identified (SHA + build tag).
 
 ## 1. Record the starting state (read-only)
@@ -58,7 +66,7 @@ minimum record:
 `alembic upgrade head --sql` is **not** a reliable dry run for this chain: some
 migrations use `batch_alter_table`, which needs live reflection, and
 `c6d7e8f9a0b1` executes a duplicate-check query on the live bind, and
-`f1a2b3c4d5e6` deletes duplicate rows. Offline SQL can fail or omit those steps.
+`b7c1d2e3f4a5` deletes duplicate rows. Offline SQL can fail or omit those steps.
 Use a disposable database clone instead.
 
 ```powershell
@@ -67,7 +75,7 @@ $env:DATABASE_URL = "postgresql://USER:PASSWORD@CLONE-HOST:5432/DBNAME?sslmode=r
 python -m alembic current
 python -m alembic history --verbose | Select-Object -First 40
 python -m alembic upgrade head
-python -m alembic current          # must print f1a2b3c4d5e6
+python -m alembic current          # must print b7c1d2e3f4a5
 ```
 
 - [ ] The clone starts from the same snapshot/state as staging.
@@ -85,8 +93,13 @@ Only after the clone run is clean and the backup is verified.
 $env:DATABASE_URL = $env:STAGING_DATABASE_URL
 python -m alembic current          # record before
 python -m alembic upgrade head     # reviewed, single step
-python -m alembic current          # must print f1a2b3c4d5e6 (head)
+python -m alembic current          # must print b7c1d2e3f4a5 (head)
 ```
+
+This single step is correct only for an empty project or a database Alembic
+already manages (`alembic_version` present). A restored legacy copy has no
+`alembic_version` and must follow the copy-at-`f2b3c4d5e6a7` sequence; see the
+preconditions and `ops/POSTGRES_MIGRATION_RUNBOOK.md` §5.
 
 - [ ] Exit code 0 for every command.
 - [ ] Re-run `ops/supabase_read_only_inspection.sql`; compare counts and schema

@@ -348,7 +348,7 @@ def _build_public_profile(db: Session, profile) -> PublicProfileResponse:
     services = []
     listings = []
     if user and user.role == UserRole.provider:
-        # Only listings that are approved AND inside their paid 60-day placement
+        # Only listings that are approved AND inside their paid placement
         # window are exposed publicly.
         services = [s for s in profile.services if s.is_live]
     elif user and user.role == UserRole.supplier:

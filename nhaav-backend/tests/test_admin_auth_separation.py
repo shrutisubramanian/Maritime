@@ -18,9 +18,23 @@ credential store. Covers:
 
 Registration delivery goes to the console backend (forced for the whole test
 session by conftest.py), so no real email is sent.
+
+Isolation
+---------
+The database is a temporary file under pytest's ``tmp_path_factory``. The tests
+in this module share state on purpose (accounts registered in one test are used
+by later tests, and one admin is seeded once), so the database is created once
+per module, not once per test. The fixed ``test_admin_auth.db`` file is never
+opened, created, dropped or written; a safety test below proves it.
 """
+import hashlib
+import os
+import sys
+from datetime import datetime
+from pathlib import Path
+
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 import pytest
@@ -32,9 +46,25 @@ from app.models.user import User, UserRole
 from app.models.profile import Profile, VerificationStatus
 from app.utils.password import hash_password
 
-SQLALCHEMY_DATABASE_URL = "sqlite:///./test_admin_auth.db"
-engine = create_engine(SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False})
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+# The fixed database file this module must never create or modify. Its parent
+# is the backend root, which is the directory pytest runs from.
+LEGACY_DB_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "test_admin_auth.db",
+)
+# Recorded baseline of the fixed file, read read-only before the change, so any
+# write by a test fails the safety check below.
+LEGACY_DB_SHA256 = "D7FA34FD1BDE6C4F98D8B2C8D61E7D622E771D5B8B50561E75CED987F3B8B6DF"
+LEGACY_DB_SIZE = 843776
+LEGACY_DB_MTIME = "2026-12-08 19:35:02"
+
+# These module-level names stay in place because the helpers and test bodies
+# use them. The module-scoped fixture below binds them to the temporary
+# database before the first test runs.
+engine = None
+TestingSessionLocal = None  # type: ignore[assignment]
+client = None  # type: ignore[assignment]
+_TMP_DIR = None
 
 
 def override_get_db():
@@ -46,22 +76,98 @@ def override_get_db():
 
 
 @pytest.fixture(scope="module", autouse=True)
-def setup_db():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    previous = app.dependency_overrides.get(get_db)
-    app.dependency_overrides[get_db] = override_get_db
-    yield
-    Base.metadata.drop_all(bind=engine)
-    if previous is None:
-        app.dependency_overrides.pop(get_db, None)
-    else:
-        app.dependency_overrides[get_db] = previous
+def _module_db(tmp_path_factory):
+    """Create one isolated SQLite database for the whole module.
 
+    Lifecycle
+    ---------
+    1. A temporary directory is made with ``tmp_path_factory`` and the database
+       file lives inside it -- never the fixed ``test_admin_auth.db`` path.
+    2. A fresh engine and session factory are bound to the module globals.
+    3. Tables are created in the temporary database only. Nothing is dropped,
+       here or at teardown, so no shared file is ever touched.
+    4. While the database is still empty (no test has run), a fixture-time
+       invariant checks that every table has zero rows.
+    5. FastAPI's ``get_db`` dependency is overridden to the temporary session
+       factory, and only then is the shared TestClient built with the module's
+       own simulated client IP.
+    6. Teardown always runs: the client is closed, the previous override is put
+       back exactly (or removed if there was none), module globals are cleared
+       and the temporary engine is disposed last.
+    """
+    _self = sys.modules[__name__]
 
-# Own simulated client IP: per-IP auth budgets are process-wide, so this module
-# must not spend another module's login allowance.
-client = TestClient(app, headers={"X-Forwarded-For": "198.51.100.32"})
+    # 1. Temporary database path (never the fixed legacy path).
+    tmp_dir = tmp_path_factory.mktemp("admin_auth")
+    db_path = tmp_dir / "admin_auth_test.db"
+    assert os.path.abspath(str(db_path)) != os.path.abspath(LEGACY_DB_PATH), (
+        "Fixture must not use the fixed legacy database path"
+    )
+
+    # Anything an earlier module installed is restored, not dropped.
+    _had_override = get_db in app.dependency_overrides
+    _previous_override = app.dependency_overrides.get(get_db)
+
+    _engine = None
+    _session_factory = None
+    _client = None
+
+    try:
+        # 2. Fresh engine and session factory.
+        _engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False, "timeout": 30},
+        )
+        _session_factory = sessionmaker(
+            autocommit=False, autoflush=False, bind=_engine
+        )
+
+        # 3. Schema in the temporary database only.
+        Base.metadata.create_all(bind=_engine)
+
+        # 4. Fixture-time invariant: the brand-new database has no rows.
+        with _engine.connect() as _conn:
+            for _table in Base.metadata.tables:
+                _count = _conn.execute(text(f"SELECT count(*) FROM {_table}")).scalar()
+                assert _count == 0, (
+                    f"Fresh temporary {_table} should be empty, got {_count} rows"
+                )
+
+        # Rebind module-level names used by the helpers and test bodies.
+        _self.engine = _engine
+        _self.TestingSessionLocal = _session_factory
+        _self._TMP_DIR = str(tmp_dir)
+
+        # 5. FastAPI dependency override, then the shared client.
+        app.dependency_overrides[get_db] = override_get_db
+
+        # Own simulated client IP: per-IP auth budgets are process-wide, so this
+        # module must not spend another module's login allowance.
+        _client = TestClient(app, headers={"X-Forwarded-For": "198.51.100.32"})
+        _self.client = _client
+
+        yield
+    finally:
+        # 6. Nested try/finally: a client-close failure must not stop the
+        # override restoration or engine disposal.
+        try:
+            if _client is not None:
+                _client.close()
+        finally:
+            _self.client = None
+            _self.TestingSessionLocal = None
+            _self.engine = None
+            _self._TMP_DIR = None
+
+            try:
+                if _had_override:
+                    app.dependency_overrides[get_db] = _previous_override
+                else:
+                    app.dependency_overrides.pop(get_db, None)
+            finally:
+                if _engine is not None:
+                    _engine.dispose()
+
 
 CLIENT_EMAIL = "test_client_sep@example.com"
 CLIENT_PASSWORD = "Password123!"
@@ -73,7 +179,7 @@ ADMIN_NAME = "Test Admin"
 
 
 @pytest.fixture(scope="module")
-def seed_admin():
+def seed_admin(_module_db):
     """Seed a test admin as a User with role=admin (the only admin store)."""
     db = TestingSessionLocal()
     try:
@@ -278,3 +384,64 @@ def test_case_11_admin_action_takes_effect(seed_admin):
         assert refreshed.verification_status == VerificationStatus.verified
     finally:
         db.close()
+
+
+# ── Isolation safety check ───────────────────────────────────────────────────
+def test_isolation_uses_tmp_path_never_legacy_db():
+    """Prove the module's isolation invariants hold.
+
+    1. The active engine is SQLite and its file is inside the module's own
+       temporary directory, never the fixed ``test_admin_auth.db``.
+    2. The FastAPI dependency override resolves to the temporary engine.
+    3. The fixed database file still matches its recorded baseline.
+
+    Emptiness is not checked here: this test runs after the other tests have
+    written rows on purpose. The fixture checks that the fresh database has no
+    rows, immediately after ``create_all`` and before any test runs.
+    """
+    _self = sys.modules[__name__]
+
+    # 1. Active engine: SQLite, inside the module temp dir, not the legacy file.
+    assert _self.engine is not None, "Module-scoped fixture did not run"
+    active_url = str(_self.engine.url)
+    assert active_url.startswith("sqlite:///"), f"Engine is not SQLite: {active_url}"
+    active_path = Path(active_url.removeprefix("sqlite:///")).resolve()
+    assert _self._TMP_DIR is not None, "Module temp directory is not recorded"
+    assert Path(_self._TMP_DIR).resolve() in active_path.parents, (
+        f"Engine file is not under the module temp dir: {active_path}"
+    )
+    assert active_path != Path(LEGACY_DB_PATH).resolve(), (
+        f"Engine is using the fixed legacy path: {active_url}"
+    )
+
+    # 2. The override must resolve to the temporary engine.
+    override_fn = app.dependency_overrides.get(get_db)
+    assert override_fn is not None, "FastAPI get_db override is missing"
+    gen = override_fn()
+    db_from_override = next(gen)
+    try:
+        assert db_from_override.bind.url == _self.engine.url
+    finally:
+        try:
+            next(gen)
+        except StopIteration:
+            pass
+        db_from_override.close()
+
+    # 3. The fixed file must exist and still match its recorded baseline.
+    assert os.path.exists(LEGACY_DB_PATH), "Legacy DB file should still exist (untouched)"
+    with open(LEGACY_DB_PATH, "rb") as _fh:
+        _digest = hashlib.sha256(_fh.read()).hexdigest().upper()
+    assert _digest == LEGACY_DB_SHA256, (
+        f"Legacy DB content changed: {_digest} != {LEGACY_DB_SHA256}"
+    )
+    assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE, (
+        f"Legacy DB size changed: {os.path.getsize(LEGACY_DB_PATH)} != {LEGACY_DB_SIZE}"
+    )
+    # Filesystem mtime has sub-second precision; compare at whole seconds.
+    _mtime = datetime.fromtimestamp(os.path.getmtime(LEGACY_DB_PATH)).strftime(
+        "%Y-%m-%d %H:%M:%S"
+    )
+    assert _mtime == LEGACY_DB_MTIME, (
+        f"Legacy DB modification time changed: {_mtime} != {LEGACY_DB_MTIME}"
+    )

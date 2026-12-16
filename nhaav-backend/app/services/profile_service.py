@@ -13,12 +13,46 @@ from datetime import datetime
 from app.services.admin_audit import (
     ACTION_APPROVED,
     ACTION_REJECTED,
+    ACTION_RESUBMITTED,
     ACTION_UNDER_REVIEW,
     ENTITY_PROFILE,
     record_decision,
 )
 from app.services.notification_service import NotificationService
 from app.models.notification import NotificationType
+
+#: Profile fields the admin actually reviews when approving ACCOUNT DETAILS (the
+#: same set the verification detail shows). Editing one of these on a rejected
+#: profile puts it back in the review queue; editing anything else does not.
+VERIFICATION_RELEVANT_FIELDS = (
+    "company_name",
+    "bio",
+    "position",
+    "years_experience",
+    "contacts",
+    "licenses",
+    "offices",
+    "head_office",
+    "ports_served",
+    "country",
+    "service_areas",
+    "primary_category_id",
+    "subcategory_names",
+)
+
+
+def _verification_fingerprint(profile: Profile) -> dict:
+    """The reviewed values, comparable for "did this edit change anything?".
+
+    Only the fields a reviewer reads are included: changing social links, the
+    avatar or availability must never re-open a verification decision.
+    """
+    fingerprint = {
+        name: getattr(profile, name, None) for name in VERIFICATION_RELEVANT_FIELDS
+    }
+    metadata = profile.profile_metadata or {}
+    fingerprint["additional_categories"] = metadata.get("additional_categories")
+    return {key: repr(value) for key, value in fingerprint.items()}
 
 class ProfileService:
     """
@@ -198,6 +232,10 @@ class ProfileService:
         # existing database values with None just because a field was omitted from the PATCH request.
         update_dict = update_data.model_dump(exclude_unset=True)
 
+        # Snapshot the REVIEWED values first, so the end of this method can tell
+        # whether the account actually corrected something a reviewer must see.
+        before_review_values = _verification_fingerprint(profile)
+
         # COMPANY-FIRST TAXONOMY. The primary category and its subcategories are
         # not plain columns: they are validated together (one category per
         # company, every capability inside it) and written through the taxonomy
@@ -345,7 +383,48 @@ class ProfileService:
         # 3. Apply the remaining plain fields dynamically
         for key, value in update_dict.items():
             setattr(profile, key, value)
-            
+
+        # 3a. CORRECTED REJECTED DETAILS GO BACK TO THE QUEUE.
+        #
+        # A rejected account is not verified by editing: it returns to `pending`
+        # so an admin reviews the correction again. The previous rejection and
+        # its audit history are kept (the reason stays on the profile and the
+        # decision rows are never rewritten), and marketplace access is
+        # untouched — it is still locked until an admin approves the new details
+        # AND the payment half is verified.
+        if (
+            profile.verification_status == VerificationStatus.rejected
+            and _verification_fingerprint(profile) != before_review_values
+        ):
+            now = datetime.utcnow()
+            profile.verification_status = VerificationStatus.pending
+            profile.badge_label = None
+            meta = dict(profile.profile_metadata or {})
+            # Deliberately keeps `verification_reason`: the account needs to see
+            # why it was rejected until the reviewer decides again.
+            meta["verification_state"] = "pending"
+            meta["verification_resubmitted_at"] = now.isoformat()
+            profile.profile_metadata = meta
+
+            record_decision(
+                db,
+                entity_type=ENTITY_PROFILE,
+                entity_id=profile.id,
+                admin=None,
+                action=ACTION_RESUBMITTED,
+                reason="Corrected account details resubmitted for review",
+            )
+            NotificationService.create_notification(
+                db=db,
+                user_id=profile.user_id,
+                title="Details resubmitted for review",
+                message=(
+                    "Your corrected account details are back with the Nhaav review "
+                    "team. Access stays locked until they are approved."
+                ),
+                notification_type=NotificationType.verification,
+            )
+
         # 4. Save changes
         try:
             db.commit()
@@ -588,7 +667,15 @@ class ProfileService:
         db: Session,
         profile_id: uuid.UUID,
         reviewer: Optional[User] = None,
+        commit: bool = True,
     ) -> Profile:
+        """Mark the ACCOUNT DETAILS approved.
+
+        `commit=False` lets a caller (payment approval, which must verify the
+        profile and activate the subscription together) include this decision in
+        a SINGLE wider transaction, so the account can never end up payment-
+        verified with an unverified profile.
+        """
 
         profile = db.query(Profile).filter(
             Profile.id == profile_id
@@ -639,7 +726,10 @@ class ProfileService:
             notification_type=NotificationType.verification
         )
 
-        db.commit()
-        db.refresh(profile)
+        if commit:
+            db.commit()
+            db.refresh(profile)
+        else:
+            db.flush()
 
         return profile

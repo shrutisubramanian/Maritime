@@ -9,11 +9,14 @@ Covers the contract the login screen depends on:
   * a code works ONCE, is superseded by a newer request, and dies after its
     attempt budget — so a 6-digit secret cannot be brute forced.
 """
+import hashlib
+import os
 import re
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base, get_db
@@ -23,37 +26,78 @@ from app.models.user import User, UserRole
 from app.services.password_reset_code_service import PasswordResetCodeService
 from app.utils.password import hash_password
 
-SQLALCHEMY_DATABASE_URL = "sqlite:///./test_password_reset_code.db"
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False}
+engine = None
+TestingSessionLocal = None
+
+# Temporary database used by this module's isolation fixture.
+TMP_DB_NAME = "test_password_reset_code_test.db"
+_TEMP_DB_PATH = None
+
+# Fixed database this module must never open or modify.
+LEGACY_DB_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "test_password_reset_code.db",
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+LEGACY_DB_SHA256 = "259FEBC979D3AC51BBD9088F61D88A3190AE51837F845A5064A87BD2D60CC5CE"
+LEGACY_DB_SIZE = 843776
 
 EMAIL = "code_reset@example.com"
 OLD_PASSWORD = "Password123!"
 NEW_PASSWORD = "BrandNew123!"
 
 
+def override_get_db():
+    db = TestingSessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
 @pytest.fixture(scope="module", autouse=True)
-def _isolated_db():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
+def _isolated_db(tmp_path_factory):
+    global engine, TestingSessionLocal, _TEMP_DB_PATH
 
-    def override_get_db():
-        db = TestingSessionLocal()
+    _MISSING = object()
+    previous_engine = engine
+    previous_session_local = TestingSessionLocal
+    previous_override = app.dependency_overrides.get(get_db, _MISSING)
+
+    temp_engine = None
+    try:
+        db_path = tmp_path_factory.mktemp("password_reset_code") / TMP_DB_NAME
+        _TEMP_DB_PATH = Path(db_path).resolve()
+
+        temp_engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False},
+        )
+        temp_session_local = sessionmaker(
+            autocommit=False, autoflush=False, bind=temp_engine
+        )
+
+        Base.metadata.create_all(bind=temp_engine)
+
+        engine = temp_engine
+        TestingSessionLocal = temp_session_local
+        app.dependency_overrides[get_db] = override_get_db
+
+        yield
+    finally:
         try:
-            yield db
+            if previous_override is _MISSING:
+                if get_db in app.dependency_overrides:
+                    del app.dependency_overrides[get_db]
+            else:
+                app.dependency_overrides[get_db] = previous_override
         finally:
-            db.close()
-
-    previous = app.dependency_overrides.get(get_db)
-    app.dependency_overrides[get_db] = override_get_db
-    yield
-    Base.metadata.drop_all(bind=engine)
-    if previous is None:
-        app.dependency_overrides.pop(get_db, None)
-    else:
-        app.dependency_overrides[get_db] = previous
+            try:
+                engine = previous_engine
+                TestingSessionLocal = previous_session_local
+            finally:
+                if temp_engine is not None:
+                    temp_engine.dispose()
+                _TEMP_DB_PATH = None
 
 
 client = TestClient(app)
@@ -206,3 +250,39 @@ def test_guess_budget_burns_the_code(mailbox, clean_limits):
     burnt = _redeem("bruteforce@example.com", real)
     assert burnt.status_code == 400, burnt.text
     assert _login("bruteforce@example.com", OLD_PASSWORD).status_code == 200
+
+
+class TestDatabaseIsolation:
+    """The password reset code test must use the temporary database, not the fixed file."""
+
+    def test_engine_points_to_temporary_db_and_legacy_file_is_untouched(self):
+        active_engine = engine
+        active_path = Path(active_engine.url.database).resolve()
+
+        assert _TEMP_DB_PATH is not None, "_isolated_db did not bind a temporary database"
+        assert active_path == _TEMP_DB_PATH, f"Engine uses {active_path}"
+        assert active_path.name == TMP_DB_NAME
+
+        with active_engine.connect() as connection:
+            assert connection.execute(text("SELECT 1")).scalar() == 1
+
+        assert active_path.exists()
+        assert active_path != Path(LEGACY_DB_PATH).resolve()
+
+        session = TestingSessionLocal()
+        try:
+            assert session.bind is active_engine
+        finally:
+            session.close()
+
+        assert app.dependency_overrides.get(get_db) is override_get_db
+
+        assert os.path.exists(LEGACY_DB_PATH), "Legacy DB file should still exist (untouched)"
+        assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE, (
+            f"Legacy DB size changed: {os.path.getsize(LEGACY_DB_PATH)} != {LEGACY_DB_SIZE}"
+        )
+        with open(LEGACY_DB_PATH, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest().upper()
+        assert digest == LEGACY_DB_SHA256, (
+            f"Legacy DB content changed: {digest} != {LEGACY_DB_SHA256}"
+        )

@@ -68,14 +68,31 @@ async def upload_document(
     # meant every caller that checked for "success" treated a real upload as a
     # failure.
     #
+    # Automatic processing can fail after the file is stored (an unexpected
+    # extractor failure). The upload still created the record, but the response
+    # must not claim extraction succeeded: `status` becomes "error" and the
+    # message is a safe, actionable reason. A readable file that only needs a
+    # human to classify it stays pending for manual review.
+    if stored.get("processing_failed"):
+        result_status = "error"
+        message = stored.get("rejection_reason") or stored.get("review_reason") or (
+            "The document could not be processed automatically."
+        )
+    elif stored.get("requires_manual_review"):
+        result_status = "success"
+        message = "Document uploaded and saved for manual review."
+    else:
+        result_status = "success"
+        message = "Document uploaded successfully"
+
     # The extraction payload is mirrored here (and inside
     # `document.ocr_extracted_data`) because Upload renders it inline without a
     # follow-up GET. `confidence` is the legacy completeness percentage;
     # `confidence_available` is always False because no OCR engine here reports
     # field-level accuracy (H7 contract).
     return {
-        "status": "success",
-        "message": "Document uploaded successfully",
+        "status": result_status,
+        "message": message,
         "document": document,
         "document_type": getattr(document, "document_type", None),
         "confidence": document.verification_score,

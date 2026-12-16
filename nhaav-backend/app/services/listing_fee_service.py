@@ -41,6 +41,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models.listing_fee import ListingFee, ListingFeeStatus, ListingType
 from app.models.notification import NotificationType
+from app.models.profile import Profile, VerificationStatus
 from app.models.service import Service, ServiceListingStatus
 from app.models.supply_listing import SupplyListing, SupplyListingStatus
 from app.models.user import User, UserRole
@@ -54,29 +55,53 @@ from app.services.storage_service import (
 )
 from app.utils.timezone import as_utc
 
-#: The two approved showcase plans. Integer paise, days and labels live here —
-#: never in the client — so the price list has one authority.
+#: The two approved showcase plans. The BASE amount, days and labels live here —
+#: never in the client — so the price list has one authority. GST is added on
+#: top exactly like a subscription (base + GST = the amount transferred).
 LISTING_PLANS: dict[str, dict] = {
-    # ₹1,000 -> one month on the marketplace
+    # ₹1,000 + GST -> one month on the marketplace
     "month": {
         "code": "month",
         "label": "1 month",
-        "amount_paise": 100_000,
+        "base_amount_paise": 100_000,
         "period_days": 30,
     },
-    # ₹10,000 -> a full year on the marketplace
+    # ₹10,000 + GST -> a full year on the marketplace (ten months' price)
     "year": {
         "code": "year",
         "label": "1 year",
-        "amount_paise": 1_000_000,
+        "base_amount_paise": 1_000_000,
         "period_days": 365,
     },
 }
 #: The plan a submission means when it does not name one (the cheaper choice).
 DEFAULT_LISTING_PLAN = "month"
 
-#: Backwards-compatible aliases for the default (1 month) plan.
-LISTING_FEE_PAISE = LISTING_PLANS[DEFAULT_LISTING_PLAN]["amount_paise"]
+
+def _gst_rate_percent() -> int:
+    """The configured GST rate, in whole percent (same source as subscriptions)."""
+    return int(getattr(settings, "GST_RATE_PERCENT", 18))
+
+
+def listing_plan_pricing(plan: dict) -> dict:
+    """Base / GST / total for one showcase plan, all integer paise."""
+    base = int(plan["base_amount_paise"])
+    rate = _gst_rate_percent()
+    # Same half-up rule as a subscription payment (plan_pricing): rounding is
+    # done once, on the tax, so base + tax always equals the total exactly and
+    # the two surfaces can never disagree by a paise.
+    gst = (base * rate + 50) // 100
+    return {
+        "price_paise": base,
+        "gst_paise": gst,
+        "gst_rate_percent": rate,
+        "total_paise": base + gst,
+    }
+
+
+#: Backwards-compatible aliases for the default (1 month) plan: the TOTAL
+#: payable (base + GST) and the period it buys.
+LISTING_FEE_PAISE = listing_plan_pricing(LISTING_PLANS[DEFAULT_LISTING_PLAN])["total_paise"]
 LISTING_PERIOD_DAYS = LISTING_PLANS[DEFAULT_LISTING_PLAN]["period_days"]
 
 _LIVE_STATUSES = (ListingFeeStatus.PENDING, ListingFeeStatus.SUBMITTED, ListingFeeStatus.VERIFIED)
@@ -97,15 +122,22 @@ class ListingFeeService:
     @staticmethod
     def plans() -> list[dict]:
         """The two showcase choices, cheapest first, exactly as approved."""
-        return [
-            {
-                "code": plan["code"],
-                "label": plan["label"],
-                "amount_paise": plan["amount_paise"],
-                "period_days": plan["period_days"],
-            }
-            for plan in LISTING_PLANS.values()
-        ]
+        plans: list[dict] = []
+        for plan in LISTING_PLANS.values():
+            pricing = listing_plan_pricing(plan)
+            plans.append(
+                {
+                    "code": plan["code"],
+                    "label": plan["label"],
+                    "base_amount_paise": pricing["price_paise"],
+                    "gst_rate_percent": pricing["gst_rate_percent"],
+                    "gst_amount_paise": pricing["gst_paise"],
+                    # Total payable, GST included.
+                    "amount_paise": pricing["total_paise"],
+                    "period_days": plan["period_days"],
+                }
+            )
+        return plans
 
     @staticmethod
     def resolve_plan(code: Optional[str]) -> dict:
@@ -135,9 +167,13 @@ class ListingFeeService:
     def instructions() -> dict:
         """Bank details plus the two plans, all server-side values."""
         payload = PaymentService.get_instructions()
+        default_pricing = listing_plan_pricing(LISTING_PLANS[DEFAULT_LISTING_PLAN])
         payload.update(
             {
                 "amount_paise": LISTING_FEE_PAISE,
+                "base_amount_paise": default_pricing["price_paise"],
+                "gst_rate_percent": default_pricing["gst_rate_percent"],
+                "gst_amount_paise": default_pricing["gst_paise"],
                 "period_days": LISTING_PERIOD_DAYS,
                 "plans": ListingFeeService.plans(),
             }
@@ -235,16 +271,26 @@ class ListingFeeService:
     # ------------------------------------------------------------ submission
     @staticmethod
     def owned_listing(
-        db: Session, user: User, listing_type: ListingType, listing_id: uuid.UUID
+        db: Session,
+        user: User,
+        listing_type: ListingType,
+        listing_id: uuid.UUID,
+        lock: bool = False,
     ):
         if listing_type == ListingType.service:
-            listing = db.query(Service).filter(Service.id == listing_id).first()
+            query = db.query(Service).filter(Service.id == listing_id)
             owner_attr = "provider_id"
             allowed_role = UserRole.provider
         else:
-            listing = db.query(SupplyListing).filter(SupplyListing.id == listing_id).first()
+            query = db.query(SupplyListing).filter(SupplyListing.id == listing_id)
             owner_attr = "supplier_id"
             allowed_role = UserRole.supplier
+
+        # `lock` takes the listing row FOR UPDATE (Postgres), serialising two
+        # concurrent submissions for the SAME listing before either looks at the
+        # open-fee check. SQLite ignores it; the partial unique index is the hard
+        # backstop there.
+        listing = (query.with_for_update() if lock else query).first()
 
         if user.role != allowed_role:
             raise HTTPException(
@@ -283,10 +329,17 @@ class ListingFeeService:
         Nothing becomes live until an admin verifies the receipt.
         """
         chosen = ListingFeeService.resolve_plan(plan)
-        amount_paise = chosen["amount_paise"]
+        pricing = listing_plan_pricing(chosen)
+        # The amount actually transferred: base + GST. Derived server-side.
+        amount_paise = pricing["total_paise"]
         period_days = chosen["period_days"]
 
-        listing = ListingFeeService.owned_listing(db, user, listing_type, listing_id)
+        # Lock the listing row for this transaction: two submissions for the
+        # same listing are serialised here, so the open-fee check below cannot
+        # be passed by both of them.
+        listing = ListingFeeService.owned_listing(
+            db, user, listing_type, listing_id, lock=True
+        )
 
         if ListingFeeService.is_live(listing):
             raise HTTPException(
@@ -315,10 +368,13 @@ class ListingFeeService:
                 status_code=http_status.HTTP_400_BAD_REQUEST,
                 detail=(
                     f"The {chosen['label']} showcase plan costs "
-                    f"₹{amount_paise // 100:,} ({amount_paise} paise). The amount "
-                    "is set by Nhaav and cannot be changed."
+                    f"₹{pricing['price_paise'] // 100:,} + "
+                    f"{pricing['gst_rate_percent']}% GST = ₹{amount_paise // 100:,} "
+                    f"({amount_paise} paise). The amount is set by Nhaav and cannot "
+                    "be changed."
                 ),
             )
+
 
         duplicate = (
             db.query(ListingFee)
@@ -395,6 +451,14 @@ class ListingFeeService:
         except IntegrityError:
             db.rollback()
             ListingFeeService._discard(stored_path)
+            # Two constraints can fire here. If the listing already has an open
+            # payment (the per-listing partial unique index), say that plainly
+            # instead of blaming the UTR.
+            if ListingFeeService._open_fee(db, listing_type, listing_id) is not None:
+                raise HTTPException(
+                    status_code=http_status.HTTP_409_CONFLICT,
+                    detail="A payment for this listing is already awaiting admin verification.",
+                )
             raise HTTPException(
                 status_code=http_status.HTTP_409_CONFLICT,
                 detail=(
@@ -467,7 +531,16 @@ class ListingFeeService:
         rather than silently upgraded or downgraded.
         """
         ListingFeeService._require_admin(admin)
-        fee = db.query(ListingFee).filter(ListingFee.id == fee_id).first()
+        # FOR UPDATE: two admins clicking approve at the same moment are
+        # serialised on this row, so the second one sees VERIFIED and is refused
+        # with 409 instead of re-stamping the window and duplicating the audit
+        # row and notification. (No-op on SQLite, which serialises writers.)
+        fee = (
+            db.query(ListingFee)
+            .filter(ListingFee.id == fee_id)
+            .with_for_update()
+            .first()
+        )
         if fee is None:
             raise HTTPException(
                 status_code=http_status.HTTP_404_NOT_FOUND, detail="Listing fee not found"
@@ -476,6 +549,37 @@ class ListingFeeService:
             raise HTTPException(
                 status_code=http_status.HTTP_409_CONFLICT,
                 detail=f"Only a submitted listing fee can be verified (current status: {fee.status.value})",
+            )
+
+        # STAGE 1 FIRST: the vendor's account/business details must be approved
+        # before its listing payment is reviewed. Both checks passing is what
+        # unlocks marketplace access and starts the paid window.
+        profile = (
+            db.query(Profile).filter(Profile.user_id == fee.owner_user_id).first()
+            if fee.owner_user_id
+            else None
+        )
+        if profile is None:
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "account_details_required",
+                    "message": (
+                        "This vendor has not submitted account details yet. Approve the "
+                        "account details first, then review the listing payment."
+                    ),
+                },
+            )
+        if profile.verification_status != VerificationStatus.verified:
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "account_verification_required",
+                    "message": (
+                        "Approve this vendor's account details first. Its listing "
+                        "payment is reviewed only after the account details are approved."
+                    ),
+                },
             )
 
         paid_plan = ListingFeeService.plan_for_days(fee.period_days)
@@ -489,7 +593,7 @@ class ListingFeeService:
                     detail={
                         "code": "period_mismatch",
                         "message": (
-                            f"This vendor paid ₹{fee.amount_paise // 100:,} for a "
+                            f"This vendor paid ₹{fee.amount_paise // 100:,} (incl. GST) for a "
                             f"{paid_plan['label'] if paid_plan else f'{paid_days}-day'} "
                             f"showcase, not {chosen['label']}. Choose the period that "
                             "matches the amount received."

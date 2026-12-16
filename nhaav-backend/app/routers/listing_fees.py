@@ -28,7 +28,7 @@ from app.schemas.listing_fee import (
     ListingFeeItem,
     ListingFeeListResponse,
 )
-from app.services.listing_fee_service import ListingFeeService
+from app.services.listing_fee_service import ListingFeeService, listing_plan_pricing
 from app.services.storage_service import StorageError, read_stored
 
 router = APIRouter(prefix="/listing-fees", tags=["Listing Fees"])
@@ -37,6 +37,7 @@ router = APIRouter(prefix="/listing-fees", tags=["Listing Fees"])
 def serialize_fee(fee) -> ListingFeeItem:
     """Owner view of one fee submission. Nothing derived from the plan table."""
     plan = ListingFeeService.plan_for_days(fee.period_days)
+    pricing = listing_plan_pricing(plan) if plan is not None else None
     return ListingFeeItem(
         id=str(fee.id),
         owner_user_id=str(fee.owner_user_id) if fee.owner_user_id else None,
@@ -44,6 +45,11 @@ def serialize_fee(fee) -> ListingFeeItem:
         listing_id=str(fee.listing_id),
         listing_name=fee.listing_name,
         amount_paise=fee.amount_paise,
+        # The stored amount is what was transferred (base + GST); the split is
+        # reported from the plan so the owner sees the tax they paid.
+        base_amount_paise=pricing["price_paise"] if pricing else None,
+        gst_rate_percent=pricing["gst_rate_percent"] if pricing else None,
+        gst_amount_paise=pricing["gst_paise"] if pricing else None,
         currency=fee.currency,
         period_days=fee.period_days,
         plan_code=plan["code"] if plan else None,
