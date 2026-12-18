@@ -222,6 +222,10 @@ class TokenResponse(BaseModel):
     """
     access_token: Optional[str] = None
     refresh_token: Optional[str] = None
+    # Not a credential: the double-submit half the app sends in X-CSRF-Token.
+    # Delivered in the response body because the host-only cookie is on the API
+    # subdomain and cannot be read by JS on the frontend subdomain.
+    csrf_token: Optional[str] = None
     token_type: str = "bearer"
     access_session: Optional[dict] = None
     access_blocked: Optional[str] = None

@@ -107,8 +107,10 @@ def admin_login(
     db.refresh(existing)
     # Same httpOnly session cookie as the user app: the admin console performs
     # no token handling in JS. Browser responses never include the token.
-    set_session_cookies(response, tokens.access_token, tokens.refresh_token)
-    body = {"user": _admin_public(existing)}
+    csrf_token = set_session_cookies(
+        response, tokens.access_token, tokens.refresh_token
+    )
+    body = {"user": _admin_public(existing), "csrf_token": csrf_token}
     if settings.EXPOSE_SESSION_TOKENS:
         body["access_token"] = tokens.access_token
     return body

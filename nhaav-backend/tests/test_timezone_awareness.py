@@ -11,6 +11,7 @@ These tests deliberately feed AWARE datetimes into the paths that do Python-side
 comparison or arithmetic, and also assert the naive (local SQLite) behaviour is
 unchanged.
 """
+from db_isolation import assert_legacy_db_untouched
 import hashlib
 import os
 import uuid
@@ -278,13 +279,4 @@ class TestDatabaseIsolation:
         assert TestingSessionLocal.kw["autoflush"] is False
 
     def test_legacy_fixed_database_is_unchanged(self):
-        assert os.path.exists(LEGACY_DB_PATH), (
-            f"Legacy DB is missing: {LEGACY_DB_PATH}"
-        )
-        assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE
-        with open(LEGACY_DB_PATH, "rb") as handle:
-            digest = hashlib.sha256(handle.read()).hexdigest().upper()
-        assert digest == LEGACY_DB_SHA256
-        # No journal side files may appear beside the legacy database.
-        assert not os.path.exists(LEGACY_DB_PATH + "-wal")
-        assert not os.path.exists(LEGACY_DB_PATH + "-shm")
+        assert_legacy_db_untouched(LEGACY_DB_PATH, LEGACY_DB_SHA256, LEGACY_DB_SIZE)

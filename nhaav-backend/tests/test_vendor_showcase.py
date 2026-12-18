@@ -23,6 +23,7 @@ import pytest
 from fastapi.testclient import TestClient
 import jwt
 import hashlib
+from db_isolation import assert_legacy_db_untouched
 from pathlib import Path
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -575,10 +576,6 @@ class TestDatabaseIsolation:
         assert app.dependency_overrides[get_db] is override_get_db
 
     def test_legacy_fixed_database_is_unchanged(self):
-        assert LEGACY_DB_PATH.exists(), f"Legacy DB is missing: {LEGACY_DB_PATH}"
-        assert LEGACY_DB_PATH.stat().st_size == LEGACY_DB_SIZE
-        digest = hashlib.sha256(LEGACY_DB_PATH.read_bytes()).hexdigest().upper()
-        assert digest == LEGACY_DB_SHA256
-        # No journal side files may appear beside the legacy database.
-        assert not Path(str(LEGACY_DB_PATH) + "-wal").exists()
-        assert not Path(str(LEGACY_DB_PATH) + "-shm").exists()
+        assert_legacy_db_untouched(
+            LEGACY_DB_PATH, LEGACY_DB_SHA256, LEGACY_DB_SIZE
+        )

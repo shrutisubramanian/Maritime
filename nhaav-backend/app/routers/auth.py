@@ -1,4 +1,5 @@
 import logging
+import secrets
 
 from fastapi import HTTPException, Header, Request, Response
 from fastapi import APIRouter, Depends, status
@@ -18,8 +19,11 @@ from app.services.rate_limit_service import RateLimitService, client_ip
 from app.middleware.auth_guard import get_current_user, get_current_user_identity
 from app.services.refresh_session_service import RefreshSessionService
 from app.utils.session_cookies import (
+    CSRF_COOKIE,
     REFRESH_COOKIE,
+    assert_csrf_token_origin,
     clear_session_cookies,
+    set_csrf_cookie,
     set_session_cookies,
 )
 
@@ -142,7 +146,7 @@ def login(
         raise
     # The browser is signed in by COOKIE (httpOnly); the token is still in the
     # body for non-browser clients and tests.
-    set_session_cookies(
+    token_response.csrf_token = set_session_cookies(
         response, token_response.access_token, token_response.refresh_token
     )
     # Browser clients use the httpOnly cookies. Returning the same credentials
@@ -152,6 +156,30 @@ def login(
         token_response.access_token = None
         token_response.refresh_token = None
     return token_response
+
+
+@router.get("/csrf", summary="Get the CSRF token for the current cookie session")
+def get_csrf_token(
+    http_request: Request,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+):
+    """Deliver the double-submit CSRF token to the app origin.
+
+    The CSRF cookie is host-only on the API domain, so JS on the frontend
+    domain cannot read it with `document.cookie`. This authenticated endpoint
+    returns the same value so the app can send it in `X-CSRF-Token`. Access is
+    limited to an authenticated session and an allowed Origin/Referer (CORS
+    also stops another origin from reading the response).
+    """
+    assert_csrf_token_origin(http_request)
+    token = http_request.cookies.get(CSRF_COOKIE)
+    if not token:
+        # Repair a missing cookie for an otherwise valid session without
+        # rotating a token other tabs may already hold.
+        token = secrets.token_urlsafe(32)
+        set_csrf_cookie(response, token)
+    return {"csrf_token": token}
 
 
 @router.get("/me", response_model=UserResponse, summary="Get current logged-in user")
@@ -234,7 +262,9 @@ def refresh_token(
     tokens = AuthService.refresh_access_token(
         db=db, refresh_token=refresh_token, device_id=device_id_header
     )
-    set_session_cookies(response, tokens.access_token, tokens.refresh_token)
+    tokens.csrf_token = set_session_cookies(
+        response, tokens.access_token, tokens.refresh_token
+    )
     if not settings.EXPOSE_SESSION_TOKENS:
         tokens.access_token = None
         tokens.refresh_token = None

@@ -18,6 +18,7 @@ These tests cover the rules that make that safe:
   * companies that predate the model stay discoverable through their own paid
     listings instead of silently disappearing.
 """
+from db_isolation import assert_legacy_db_untouched
 import hashlib
 import os
 import uuid
@@ -801,12 +802,4 @@ class TestDatabaseIsolation:
             generator.close()
 
         # The fixed file must still exist and match its recorded baseline.
-        assert os.path.exists(LEGACY_DB_PATH), "Legacy DB file should still exist (untouched)"
-        with open(LEGACY_DB_PATH, "rb") as handle:
-            digest = hashlib.sha256(handle.read()).hexdigest().upper()
-        assert digest == LEGACY_DB_SHA256, (
-            f"Legacy DB content changed: {digest} != {LEGACY_DB_SHA256}"
-        )
-        assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE, (
-            f"Legacy DB size changed: {os.path.getsize(LEGACY_DB_PATH)} != {LEGACY_DB_SIZE}"
-        )
+        assert_legacy_db_untouched(LEGACY_DB_PATH, LEGACY_DB_SHA256, LEGACY_DB_SIZE)

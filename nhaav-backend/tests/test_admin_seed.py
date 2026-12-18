@@ -19,6 +19,7 @@ created by the tests are used by the later tests. Nothing is dropped, here or at
 teardown, so the fixed ``test_admin_seed.db`` file is never opened, created or
 written. A safety test below proves it.
 """
+from db_isolation import assert_legacy_db_untouched
 import hashlib
 import os
 import sys
@@ -405,19 +406,4 @@ def test_isolation_uses_tmp_path_never_legacy_db():
         db_from_override.close()
 
     # 3. The fixed file must exist and still match its recorded baseline.
-    assert os.path.exists(LEGACY_DB_PATH), "Legacy DB file should still exist (untouched)"
-    with open(LEGACY_DB_PATH, "rb") as _fh:
-        _digest = hashlib.sha256(_fh.read()).hexdigest().upper()
-    assert _digest == LEGACY_DB_SHA256, (
-        f"Legacy DB content changed: {_digest} != {LEGACY_DB_SHA256}"
-    )
-    assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE, (
-        f"Legacy DB size changed: {os.path.getsize(LEGACY_DB_PATH)} != {LEGACY_DB_SIZE}"
-    )
-    # Filesystem mtime has sub-second precision; compare at whole seconds.
-    _mtime = datetime.fromtimestamp(os.path.getmtime(LEGACY_DB_PATH)).strftime(
-        "%Y-%m-%d %H:%M:%S"
-    )
-    assert _mtime == LEGACY_DB_MTIME, (
-        f"Legacy DB modification time changed: {_mtime} != {LEGACY_DB_MTIME}"
-    )
+    assert_legacy_db_untouched(LEGACY_DB_PATH, LEGACY_DB_SHA256, LEGACY_DB_SIZE, LEGACY_DB_MTIME)

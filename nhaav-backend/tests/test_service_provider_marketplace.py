@@ -19,6 +19,7 @@ running. These tests call `_grant_paid_window` to represent the verified
 payment; the fee itself (submission, verification, expiry) is covered by
 tests/test_listing_fees.py.
 """
+from db_isolation import assert_legacy_db_untouched
 import hashlib
 import os
 import uuid
@@ -568,10 +569,4 @@ class TestDatabaseIsolation:
         assert TestingSessionLocal.kw["autoflush"] is False
 
     def test_legacy_fixed_database_is_unchanged(self):
-        assert os.path.exists(LEGACY_DB_PATH), (
-            f"Legacy DB is missing: {LEGACY_DB_PATH}"
-        )
-        assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE
-        with open(LEGACY_DB_PATH, "rb") as handle:
-            digest = hashlib.sha256(handle.read()).hexdigest().upper()
-        assert digest == LEGACY_DB_SHA256
+        assert_legacy_db_untouched(LEGACY_DB_PATH, LEGACY_DB_SHA256, LEGACY_DB_SIZE)

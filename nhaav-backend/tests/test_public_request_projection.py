@@ -4,6 +4,7 @@ The public browse/detail endpoints must never serialize a client id, budget,
 attachments or award state. These fields are available only to an eligible,
 authenticated marketplace participant.
 """
+from db_isolation import assert_legacy_db_untouched
 import hashlib
 import os
 import uuid
@@ -188,12 +189,4 @@ class TestDatabaseIsolation:
 
         assert app.dependency_overrides.get(get_db) is override_get_db
 
-        assert os.path.exists(LEGACY_DB_PATH), "Legacy DB file should still exist (untouched)"
-        assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE, (
-            f"Legacy DB size changed: {os.path.getsize(LEGACY_DB_PATH)} != {LEGACY_DB_SIZE}"
-        )
-        with open(LEGACY_DB_PATH, "rb") as handle:
-            digest = hashlib.sha256(handle.read()).hexdigest().upper()
-        assert digest == LEGACY_DB_SHA256, (
-            f"Legacy DB content changed: {digest} != {LEGACY_DB_SHA256}"
-        )
+        assert_legacy_db_untouched(LEGACY_DB_PATH, LEGACY_DB_SHA256, LEGACY_DB_SIZE)

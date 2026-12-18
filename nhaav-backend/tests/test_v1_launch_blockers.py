@@ -14,6 +14,7 @@
 
 Every fixture is synthetic: no real account, transfer or document is used.
 """
+from db_isolation import assert_legacy_db_untouched
 import hashlib
 import io
 import os
@@ -653,22 +654,7 @@ def test_isolation_uses_tmp_path_never_legacy_db(tmp_path):
 
     # 2. Legacy file must exist and still match its recorded baseline.
     _legacy = LEGACY_DB_PATH
-    assert os.path.exists(_legacy), "Legacy DB file should still exist (untouched)"
-    with open(_legacy, "rb") as _fh:
-        _digest = hashlib.sha256(_fh.read()).hexdigest().upper()
-    assert _digest == LEGACY_DB_SHA256, (
-        f"Legacy DB content changed: {_digest} != {LEGACY_DB_SHA256}"
-    )
-    assert os.path.getsize(_legacy) == LEGACY_DB_SIZE, (
-        f"Legacy DB size changed: {os.path.getsize(_legacy)} != {LEGACY_DB_SIZE}"
-    )
-    # Filesystem mtime has sub-second precision; compare at whole seconds.
-    _mtime = datetime.fromtimestamp(os.path.getmtime(_legacy)).strftime(
-        "%Y-%m-%d %H:%M:%S"
-    )
-    assert _mtime == LEGACY_DB_MTIME, (
-        f"Legacy DB modification time changed: {_mtime} != {LEGACY_DB_MTIME}"
-    )
+    assert_legacy_db_untouched(_legacy, LEGACY_DB_SHA256, LEGACY_DB_SIZE, LEGACY_DB_MTIME)
     # It must NOT be open by any connection in our pool.
     # (SQLite WAL/SHM siblings appear only when a connection is live.)
     _wal = _legacy + "-wal"

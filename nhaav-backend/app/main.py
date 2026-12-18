@@ -283,6 +283,14 @@ async def global_authenticated_rate_limit(request: Request, call_next):
     return await call_next(request)
 
 
+_NO_STORE_AUTH_PREFIXES = ("/auth/", "/admin/auth/")
+
+
+def requires_no_store(path: str) -> bool:
+    """True for user/admin authentication endpoints, including their errors."""
+    return path in ("/auth", "/admin/auth") or path.startswith(_NO_STORE_AUTH_PREFIXES)
+
+
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     """Baseline response hardening for every endpoint.
@@ -293,6 +301,10 @@ async def security_headers(request: Request, call_next):
     internal URLs, and no ambient access to device APIs. HSTS is only sent in
     production — on plain-HTTP localhost it would be ignored at best and would
     lock a device out of other local projects at worst.
+
+    Authentication responses are marked `Cache-Control: no-store` here, in one
+    central place, so successful responses AND failures (including CSRF/rate
+    limit rejections) can never be stored by browser or proxy caches.
     """
     response = await call_next(request)
     headers = response.headers
@@ -303,6 +315,8 @@ async def security_headers(request: Request, call_next):
     headers.setdefault(
         "Permissions-Policy", "geolocation=(), microphone=(), camera=()"
     )
+    if requires_no_store(request.url.path):
+        headers["Cache-Control"] = "no-store"
     if settings.is_production:
         headers.setdefault(
             "Strict-Transport-Security", "max-age=31536000; includeSubDomains"

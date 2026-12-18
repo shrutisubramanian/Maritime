@@ -1,5 +1,6 @@
 """Service listings are unique per provider, service and port."""
 
+from db_isolation import assert_legacy_db_untouched
 import hashlib
 import os
 from pathlib import Path
@@ -202,10 +203,4 @@ class TestDatabaseIsolation:
         assert app.dependency_overrides[get_db] is override_get_db
 
     def test_legacy_fixed_database_is_unchanged(self):
-        assert os.path.exists(LEGACY_DB_PATH), (
-            f"Legacy DB is missing: {LEGACY_DB_PATH}"
-        )
-        assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE
-        with open(LEGACY_DB_PATH, "rb") as handle:
-            digest = hashlib.sha256(handle.read()).hexdigest().upper()
-        assert digest == LEGACY_DB_SHA256
+        assert_legacy_db_untouched(LEGACY_DB_PATH, LEGACY_DB_SHA256, LEGACY_DB_SIZE)

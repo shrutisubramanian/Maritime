@@ -13,6 +13,7 @@ Business rules preserved (asserted below):
 - different UTRs submit independently
 - exactly one payment survives a concurrent same-UTR race
 """
+from db_isolation import assert_legacy_db_untouched
 import hashlib
 import io
 import os
@@ -320,12 +321,4 @@ class TestDatabaseIsolation:
             generator.close()
 
         # The fixed file must still exist and match its recorded baseline.
-        assert os.path.exists(LEGACY_DB_PATH), "Legacy DB file should still exist (untouched)"
-        assert os.path.getsize(LEGACY_DB_PATH) == LEGACY_DB_SIZE, (
-            f"Legacy DB size changed: {os.path.getsize(LEGACY_DB_PATH)} != {LEGACY_DB_SIZE}"
-        )
-        with open(LEGACY_DB_PATH, "rb") as handle:
-            digest = hashlib.sha256(handle.read()).hexdigest().upper()
-        assert digest == LEGACY_DB_SHA256, (
-            f"Legacy DB content changed: {digest} != {LEGACY_DB_SHA256}"
-        )
+        assert_legacy_db_untouched(LEGACY_DB_PATH, LEGACY_DB_SHA256, LEGACY_DB_SIZE)

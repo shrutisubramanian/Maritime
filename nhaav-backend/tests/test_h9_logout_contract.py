@@ -47,6 +47,7 @@ class TestBackendLogoutRoute:
             if getattr(r, "path", "").startswith("/auth")
         )
         assert auth_routes == [
+            "/auth/csrf",
             "/auth/forgot-password",
             "/auth/forgot-password/code",
             "/auth/login",
