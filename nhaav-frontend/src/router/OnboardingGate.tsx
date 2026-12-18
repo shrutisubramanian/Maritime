@@ -6,16 +6,43 @@ import { onboardingService, OnboardingStatus } from '../services/onboarding';
 /**
  * Onboarding guard.
  *
- * A fresh account is confined to its PROFILE, its VERIFICATION documents and
- * the SUBSCRIPTION/payment screens until an admin approves its verification
- * (the backend enforces the same rule on the marketplace, requests, quotation
- * and job APIs with a 403). Every commercial role — client, supplier and
- * service provider alike — must also have paid the platform fee and had it
- * verified. Everything else redirects to /profile.
+ * A fresh account is confined to its PROFILE, its VERIFICATION documents, the
+ * payment screens and its own dashboard/listings until BOTH admin checks pass:
+ * the account details first, then the payment (the backend enforces the same
+ * rule on the marketplace, requests, quotation and job APIs with a 403).
+ *
+ *   * a CLIENT pays the platform fee (monthly or annual);
+ *   * a VENDOR pays per listing (₹1,000 + GST / ₹10,000 + GST), so it needs its
+ *     dashboard, its listing management and its listing creation screen to
+ *     reach the listings it must pay for.
+ *
+ * The whitelist below is deliberately explicit, not a prefix of "everything a
+ * vendor can open": LISTING LIFECYCLE and PAYMENT surfaces are onboarding
+ * (the steps that earn access), while DISCOVERY and BUSINESS surfaces — the
+ * marketplace, procurement, requests, quotations, jobs, orders, other companies'
+ * profiles — stay behind the backend gate.
+ *
+ * Everything else redirects to /profile.
  *
  * Admins are exempt — they operate the review surfaces.
  */
-const ALLOWED_WHEN_LOCKED = ['/profile', '/company-profile', '/verification', '/payments'];
+const ALLOWED_WHEN_LOCKED = [
+  '/profile',
+  '/company-profile',
+  '/verification',
+  '/documents',
+  '/payments',
+  '/dashboard',
+  // Vendor listing lifecycle: create, pay for, manage — the steps that earn
+  // marketplace access. Each one loads identity-only APIs (services/mine,
+  // listing-fees/*), so nothing here exposes marketplace discovery.
+  '/provider-dashboard',
+  '/provider/services',
+  '/add-service',
+  '/supplier-dashboard',
+  '/supplier/catalog',
+  '/supplier/add-listing',
+];
 
 const isAllowed = (pathname: string): boolean =>
   ALLOWED_WHEN_LOCKED.some(
@@ -84,6 +111,8 @@ export const OnboardingGate: React.FC = () => {
     );
   }
 
+  // Admins are exempt, and the client platform-fee flow is already covered by
+  // /payments. Everything else follows the two-stage backend verdict.
   const locked = status ? !status.marketplace_unlocked : false;
   if (locked && !isAllowed(location.pathname)) {
     return <Navigate to={status?.locked_home || '/profile'} replace />;

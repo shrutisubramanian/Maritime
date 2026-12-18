@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { useAuth } from '../hooks/useAuth';
 import { formatAuthError } from '../hooks/useLoginForm';
 import {
@@ -160,7 +161,9 @@ export const SupportModal: React.FC<SupportModalProps> = ({ isOpen, onClose }) =
     }
   };
 
-  return (
+  // Portalled to <body>: the header uses backdrop-filter, which makes it the
+  // containing block for fixed children and traps the dialog inside the bar.
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
@@ -371,6 +374,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({ isOpen, onClose }) =
           </form>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };

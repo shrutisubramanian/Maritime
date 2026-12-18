@@ -244,17 +244,28 @@ export const PendingPayments: React.FC = () => {
                             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                               <button
                                 type="button"
-                                disabled={busy}
+                                disabled={busy || payment.owner_account_verified === false}
                                 onClick={() => {
                                   setConfirmingId(payment.id);
                                   setRejectingId(null);
                                   setError(null);
                                   setNotice(null);
                                 }}
+                                title={
+                                  payment.owner_account_verified === false
+                                    ? "Approve this account's details first (Verification queue)"
+                                    : 'Verify this transfer and activate the subscription'
+                                }
                                 style={{
                                   padding: '0.4rem 0.8rem', borderRadius: 8, border: 'none',
                                   background: C.success, color: 'var(--color-text-inverse)', fontWeight: 700,
-                                  fontSize: '0.75rem', cursor: busy ? 'wait' : 'pointer', fontFamily: 'inherit',
+                                  fontSize: '0.75rem',
+                                  cursor:
+                                    busy || payment.owner_account_verified === false
+                                      ? 'not-allowed'
+                                      : 'pointer',
+                                  opacity: payment.owner_account_verified === false ? 0.5 : 1,
+                                  fontFamily: 'inherit',
                                 }}
                               >
                                 Approve
@@ -333,6 +344,13 @@ export const PendingPayments: React.FC = () => {
                                 {payment.organization_name ?? 'this account'}? This marks the transfer VERIFIED,
                                 activates the subscription and issues its access passes. It cannot be undone.
                               </p>
+                              {payment.owner_account_verified === false && (
+                                <p style={{ margin: '0 0 0.65rem', fontSize: '0.8rem', fontWeight: 600, color: C.errorText }}>
+                                  This account's details are not approved yet. Approve them in the
+                                  Verification queue first — the server refuses a payment decision
+                                  until stage 1 is complete.
+                                </p>
+                              )}
                               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                                 <button
                                   type="button"

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useTheme } from '../../context/ThemeContext';
 import { BrandLogo } from '../../components/BrandLogo';
+import { clearVendorAgreementAcceptance } from '../../utils/vendorAgreementAcceptance';
 
 /* ── tokens ─────────────────────────────────────────────────── */
 // This page switches between a dark maritime night (dark mode) and a
@@ -188,7 +189,7 @@ const RoleSelectionPage: React.FC = () => {
                 btnTextColor={rt.btnClientText}
                 btnGlow={rt.btnClientGlow}
                 borderHover={rt.cardHoverBorder}
-                onClick={() => navigate('/register?role=client')}
+                onClick={() => { clearVendorAgreementAcceptance(); navigate('/register?role=client'); }}
               />
               <RoleCard
                 icon="build"
@@ -200,7 +201,7 @@ const RoleSelectionPage: React.FC = () => {
                 btnTextColor={rt.btnProviderText}
                 btnGlow={rt.btnProviderGlow}
                 borderHover={rt.cardHoverBorder}
-                onClick={() => navigate('/register?role=provider')}
+                onClick={() => { clearVendorAgreementAcceptance(); navigate('/vendor-agreement?role=provider'); }}
               />
               <RoleCard
                 icon="inventory_2"
@@ -212,7 +213,7 @@ const RoleSelectionPage: React.FC = () => {
                 btnTextColor={rt.btnProviderText}
                 btnGlow={rt.btnProviderGlow}
                 borderHover={rt.cardHoverBorder}
-                onClick={() => navigate('/register?role=supplier')}
+                onClick={() => { clearVendorAgreementAcceptance(); navigate('/vendor-agreement?role=supplier'); }}
               />
             </div>
 

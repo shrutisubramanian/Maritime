@@ -45,6 +45,7 @@ import { JobTracking } from '../pages/Dashboard/JobTracking/JobTracking';
 import { JobDetails } from '../pages/Dashboard/JobTracking/JobDetails';
 import { Settings } from '../pages/Settings';
 import RoleSelectionPage from '../pages/Role/chooserole';
+import VendorAgreementPage from '../pages/Legal/VendorAgreement';
 import DashboardPage from '../pages/Dashboard';
 import AdminPage from '../pages/Admin';
 import AdminLogin from '../pages/Admin/AdminLogin';
@@ -81,6 +82,7 @@ export const router = createBrowserRouter([
   { path: '/', element: <BrandThemeProvider><LandingPage /></BrandThemeProvider> },
   { path: '/choose-role', element: <RoleSelectionPage /> },
   { path: '/role', element: <RoleSelectionPage /> },
+  { path: '/vendor-agreement', element: <BrandThemeProvider><VendorAgreementPage /></BrandThemeProvider> },
   { path: '/login', element: <LoginPage /> },
   { path: '/register', element: <BrandThemeProvider><RegisterPage /></BrandThemeProvider> },
   { path: '/pricing', element: <BrandThemeProvider><PricingPage /></BrandThemeProvider> },

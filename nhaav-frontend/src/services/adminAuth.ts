@@ -1,5 +1,11 @@
 import axios from 'axios';
-import { API_BASE_URL, getCsrfHeaders } from './apiEnv';
+import {
+  API_BASE_URL,
+  captureCsrfToken,
+  clearCsrfToken,
+  getCsrfHeaders,
+  retryWithFreshCsrf,
+} from './apiEnv';
 
 const ADMIN_USER_KEY = 'nhaav_admin_user';
 
@@ -12,13 +18,32 @@ export const adminClient = axios.create({
   withCredentials: true,
 });
 
-adminClient.interceptors.request.use((config) => {
+adminClient.interceptors.request.use(async (config) => {
   const method = (config.method || 'get').toUpperCase();
-  for (const [key, value] of Object.entries(getCsrfHeaders(method))) {
+  for (const [key, value] of Object.entries(await getCsrfHeaders(method))) {
     config.headers[key] = value;
   }
   return config;
 });
+
+adminClient.interceptors.response.use(
+  (response) => {
+    captureCsrfToken(response.data);
+    return response;
+  },
+  async (error) => {
+    const retried = await retryWithFreshCsrf(error, (config) =>
+      adminClient(config),
+    ).catch((retryError) => {
+      throw retryError;
+    });
+    if (retried) return retried;
+    if (error.response && error.response.status === 401) {
+      clearCsrfToken();
+    }
+    return Promise.reject(error);
+  },
+);
 
 export interface AdminUser {
   id: string;
@@ -35,7 +60,8 @@ export interface AdminAuthResponse {
 export const adminAuthService = {
   /** Admin console sign-in: username + password (never an email address). */
   login: async (username: string, password: string): Promise<AdminAuthResponse> => {
-    await adminClient.post(`/admin/auth/login`, { username, password });
+    const login = await adminClient.post(`/admin/auth/login`, { username, password });
+    captureCsrfToken(login.data);
 
     // Fetch the admin profile using the cookie the login just set.
     const user = await adminAuthService.getCurrentAdmin();
@@ -67,6 +93,7 @@ export const adminAuthService = {
     } catch {
       // Network down / already ended: local sign-out proceeds regardless.
     }
+    clearCsrfToken();
     adminAuthService.removeStoredUser();
   },
 

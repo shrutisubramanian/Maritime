@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { HeaderNav } from '../../components/HeaderNav';
 import { FooterNav } from '../../components/FooterNav';
@@ -9,6 +9,10 @@ import { formatAuthError } from '../../hooks/useLoginForm';
 import { passwordPolicyError } from '../../utils/passwordPolicy';
 import shipOcean from '../../assets/images/ship-ocean.jpg';
 import { brand, derived } from '../../constants/colors';
+import {
+  clearVendorAgreementAcceptance,
+  hasVendorAgreementAcceptance,
+} from '../../utils/vendorAgreementAcceptance';
 
 type Role = 'client' | 'provider' | 'supplier';
 
@@ -65,6 +69,16 @@ export const Register: React.FC = () => {
 
   const isClient = role === 'client';
 
+  React.useEffect(() => {
+    if (!isClient && !hasVendorAgreementAcceptance(role)) {
+      navigate(`/vendor-agreement?role=${role}`, { replace: true });
+    }
+  }, [isClient, role, navigate]);
+
+  if (!isClient && !hasVendorAgreementAcceptance(role)) {
+    return <Navigate to={`/vendor-agreement?role=${role}`} replace />;
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     // Mirrors the API's own policy so the user gets immediate feedback rather
@@ -99,6 +113,7 @@ export const Register: React.FC = () => {
         designation: isClient ? finalDesignation : undefined,
         role,
       });
+      if (!isClient) clearVendorAgreementAcceptance();
       // Registration succeeds but the account is UNVERIFIED until the user
       // clicks the emailed link. Send them to the resend/verify flow instead
       // of straight into the app.
@@ -204,7 +219,16 @@ export const Register: React.FC = () => {
                 <select
                   id="role"
                   value={role}
-                  onChange={e => setRole(e.target.value as Role)}
+                  onChange={e => {
+                    const nextRole = e.target.value as Role;
+                    if (nextRole !== 'client' && !hasVendorAgreementAcceptance(nextRole)) {
+                      clearVendorAgreementAcceptance();
+                      navigate(`/vendor-agreement?role=${nextRole}`);
+                      return;
+                    }
+                    if (nextRole === 'client') clearVendorAgreementAcceptance();
+                    setRole(nextRole);
+                  }}
                   onFocus={() => setRoleFocused(true)}
                   onBlur={() => setRoleFocused(false)}
                   required
@@ -361,6 +385,7 @@ export const Register: React.FC = () => {
             <p style={{ fontFamily: "'Inter', sans-serif", fontSize: '0.75rem', color: CARD_TEXT, margin: 0 }}>
               Already registered?{' '}
               <Link to={`/login${window.location.search}`} style={{ color: CARD_TEXT, fontWeight: 600, textDecoration: 'underline' }}
+                onClick={() => { if (!isClient) clearVendorAgreementAcceptance(); }}
                 onMouseEnter={e => (e.currentTarget.style.textDecoration = 'underline')}
                 onMouseLeave={e => (e.currentTarget.style.textDecoration = 'underline')}
               >Sign In</Link>

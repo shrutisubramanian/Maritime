@@ -48,7 +48,12 @@ export const SupplierDashboard: React.FC = () => {
         const [dash, mine, reqs, notes] = await Promise.all([
           suppliesService.getDashboard(),
           suppliesService.getMyListings(),
-          requestsService.getUserRequests({ status: 'open', request_type: 'supply', limit: 5 }),
+          // Open buyer requests are a GATED surface: a supplier that has not
+          // paid for a listing yet gets a 403 here. It must not take the paid
+          // listing tools down with it — the account needs them to earn access.
+          requestsService
+            .getUserRequests({ status: 'open', request_type: 'supply', limit: 5 })
+            .catch(() => null),
           notificationsService.getNotifications(),
         ]);
         if (!active) return;

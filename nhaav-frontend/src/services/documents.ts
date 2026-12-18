@@ -2,6 +2,19 @@ import { apiClient } from './apiClient';
 
 
 
+/**
+ * Turn a failed upload into a clear, user-facing sentence. The backend sends a
+ * safe `detail` string for rejected files; never show raw error objects.
+ */
+export function documentUploadErrorMessage(error: any, fallback: string): string {
+  const detail = error?.response?.data?.detail;
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (detail && typeof detail === 'object' && typeof detail.message === 'string' && detail.message.trim()) {
+    return detail.message;
+  }
+  return fallback;
+}
+
 export const documentsService = {
   uploadDocument: async (file: any, metadata: any) => {
     const formData = new FormData();

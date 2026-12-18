@@ -17,7 +17,9 @@ import { Button } from './Button';
 import { useAuth } from '../hooks/useAuth';
 import { onboardingService, type OnboardingStatus } from '../services/onboarding';
 import { profilesService } from '../services/profiles';
+import { listingFeesService, type ListingFeePlan } from '../services/listingFees';
 import {
+  formatPaise,
   formatPlanTotal,
   formatPlanValidity,
   subscriptionService,
@@ -32,9 +34,10 @@ import {
  *
  *   1. the profile — company name, one reachable contact and a description
  *      (saved through PUT /profiles/me, the same endpoint the profile page uses)
- *   2. payment, for a client — the platform fee, submitted on the billing page
- *      and verified by an admin; a vendor has documents + review here instead
- *   3. the admin review that actually verifies the account
+ *   2. payment — the CLIENT platform fee (monthly or annual), or for a vendor a
+ *      per-listing showcase plan (₹1,000 + GST / ₹10,000 + GST)
+ *   3. the two admin reviews, in order: ACCOUNT DETAILS first, then the payment
+ *      screenshot. Only both together open the marketplace.
  *
  * Every stage is driven by GET /access/onboarding, never by local guesses, so
  * the box cannot show "complete profile" to an account that already has one, nor
@@ -200,6 +203,11 @@ export const AccountSetupBox: React.FC<AccountSetupBoxProps> = ({ onUpdated }) =
   const navigate = useNavigate();
   const { user } = useAuth();
 
+  // Where THIS vendor pays for a listing. `/dashboard` is the documents
+  // dashboard, so the pay-per-listing action belongs on the role's own listing
+  // screen, where the Publish dialog lives.
+  const listingHome = user?.role === 'supplier' ? '/supplier/catalog' : '/provider/services';
+
   const [status, setStatus] = useState<OnboardingStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -218,6 +226,7 @@ export const AccountSetupBox: React.FC<AccountSetupBoxProps> = ({ onUpdated }) =
   const [notice, setNotice] = useState<string | null>(null);
 
   const [plans, setPlans] = useState<SubscriptionPlanInfo[] | null>(null);
+  const [listingPlans, setListingPlans] = useState<ListingFeePlan[] | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -281,6 +290,26 @@ export const AccountSetupBox: React.FC<AccountSetupBoxProps> = ({ onUpdated }) =
       })
       .catch(() => {
         if (active) setPlans([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [status]);
+
+  // Vendors pay per listing, so the two showcase plans are shown at the stage
+  // where the vendor picks one. Prices come from the server, never this file.
+  useEffect(() => {
+    if (!status || status.is_admin) return;
+    if (!status.listing_payment_required || status.listing_payment_active) return;
+    if (!status.account_verified || status.listing_payment_submitted) return;
+    let active = true;
+    listingFeesService
+      .getInstructions()
+      .then((info) => {
+        if (active) setListingPlans(info.plans ?? []);
+      })
+      .catch(() => {
+        if (active) setListingPlans([]);
       });
     return () => {
       active = false;
@@ -560,6 +589,24 @@ export const AccountSetupBox: React.FC<AccountSetupBoxProps> = ({ onUpdated }) =
         icon={<CreditCard size={22} />}
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          {status.payment_status === 'rejected' && (
+            <div
+              style={{
+                padding: '0.8rem 0.95rem',
+                borderRadius: 'var(--radius-sm)',
+                border: '1px solid var(--accent-rose)',
+                background: C.panelAlt,
+                fontSize: '0.82rem',
+                lineHeight: 1.55,
+                color: C.muted,
+              }}
+            >
+              <strong style={{ color: 'var(--accent-rose)' }}>Your last payment was rejected.</strong>{' '}
+              {status.payment_rejection_reason || 'The transfer could not be verified.'} Correct the
+              receipt or reference below and submit it again — the marketplace stays locked until a
+              payment is verified.
+            </div>
+          )}
           {notice && (
             <p style={{ margin: 0, fontSize: '0.83rem', fontWeight: 600, color: 'var(--accent-emerald)' }}>
               {notice}
@@ -640,6 +687,130 @@ export const AccountSetupBox: React.FC<AccountSetupBoxProps> = ({ onUpdated }) =
     );
   }
 
+  // ── Account details were rejected: correct them and resubmit ─────────────
+  if (status.verification_status === 'rejected') {
+    return (
+      <Panel
+        title="Your account details need correcting"
+        subtitle="Nhaav could not approve the account/business details you submitted. The account stays restricted — no payment can be reviewed — until corrected details are approved."
+        icon={<FileText size={22} />}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          <div
+            style={{
+              padding: '0.8rem 0.95rem',
+              borderRadius: 'var(--radius-sm)',
+              border: '1px solid var(--accent-amber)',
+              background: C.panelAlt,
+              fontSize: '0.85rem',
+              lineHeight: 1.55,
+              color: C.muted,
+            }}
+          >
+            <strong style={{ color: C.text }}>Reviewer note: </strong>
+            {status.account_rejection_reason || 'The submitted details did not match the uploaded documents.'}
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+            <Check done={false} label="Account details" detail="Correct the details, then resubmit for review" />
+            <Check
+              done={status.payment_approved}
+              label={status.listing_payment_required ? 'Listing payment' : 'Platform fee'}
+              detail={status.payment_approved ? 'Verified' : 'Reviewed only after the details are approved'}
+            />
+            <Check done={false} label="Marketplace access" detail="Locked until both checks pass" />
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
+            <Link to="/company-profile">
+              <Button variant="primary" icon={<ArrowRight size={16} />}>
+                Correct my company details
+              </Button>
+            </Link>
+            <Link to="/verification">
+              <Button variant="secondary" icon={<FileText size={16} />}>
+                Review my documents
+              </Button>
+            </Link>
+            <Button variant="ghost" onClick={refresh} isLoading={refreshing} icon={<RefreshCw size={15} />}>
+              Refresh status
+            </Button>
+          </div>
+        </div>
+      </Panel>
+    );
+  }
+
+  // ── 2c. A vendor picks a paid listing window ──────────────────────────────
+  // Vendors have no platform fee: what they buy is showcase time for ONE
+  // listing. ₹1,000 + GST for a month, ₹10,000 + GST for a year.
+  const listingStage =
+    status.listing_payment_required &&
+    status.account_verified &&
+    !status.listing_payment_active &&
+    !status.listing_payment_submitted;
+
+  if (listingStage) {
+    return (
+      <Panel
+        title="Your account is verified — now put a listing on the marketplace"
+        subtitle="Each listing is paid for separately. Choose how long it should be shown, transfer that amount (price + GST) to the Nhaav account and submit the reference with your receipt."
+        icon={<CreditCard size={22} />}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+            <Check done label="Account details" detail="Approved by Nhaav" />
+            <Check done={false} label="Listing payment" detail="Not paid for yet" />
+            <Check done={false} label="Marketplace access" detail="Opens once a listing payment is verified" />
+          </div>
+
+          {listingPlans === null ? (
+            <p style={{ margin: 0, fontSize: '0.85rem', color: C.muted, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Loader2 size={15} style={{ animation: 'spin 1s linear infinite' }} /> Loading plans…
+            </p>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem' }}>
+              {listingPlans.map((plan) => (
+                <div
+                  key={plan.code}
+                  style={{
+                    padding: '1rem',
+                    borderRadius: 'var(--radius-md)',
+                    border: `1px solid ${C.border}`,
+                    background: C.panelAlt,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.25rem',
+                  }}
+                >
+                  <span style={{ fontSize: '0.92rem', fontWeight: 700, color: C.text }}>
+                    {plan.label} listing
+                  </span>
+                  <span style={{ fontSize: '0.78rem', color: C.muted }}>
+                    One marketplace listing, visible for {plan.period_days} days from activation
+                  </span>
+                  <span style={{ fontSize: '1.05rem', fontWeight: 800, color: C.brand, marginTop: '0.35rem' }}>
+                    {plan.base_amount_paise != null ? formatPaise(plan.base_amount_paise) : ''} + GST
+                  </span>
+                  <span style={{ fontSize: '0.72rem', color: C.dim }}>
+                    {plan.amount_paise != null ? `${formatPaise(plan.amount_paise)} including GST` : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.75rem' }}>
+            <Button variant="primary" onClick={() => navigate(listingHome)} icon={<ArrowRight size={16} />}>
+              Go to my listings to pay
+            </Button>
+            <span style={{ fontSize: '0.78rem', color: C.dim }}>
+              The paid window starts when an admin verifies the payment — never from registration or submission.
+            </span>
+          </div>
+        </div>
+      </Panel>
+    );
+  }
+
   // ── 2b. Nothing for the reviewer to look at yet ───────────────────────────
   if (status.documents_count === 0) {
     return (
@@ -692,20 +863,32 @@ export const AccountSetupBox: React.FC<AccountSetupBoxProps> = ({ onUpdated }) =
             label="Verification documents"
             detail={`${status.documents_count} document${status.documents_count === 1 ? '' : 's'} on file`}
           />
-          {status.payment_required && (
-            <Check
-              done={status.subscription_active || status.payment_submitted}
-              label="Platform fee"
-              detail={
-                status.subscription_active
-                  ? 'Paid and verified'
-                  : status.payment_submitted
-                    ? 'Transfer submitted — awaiting verification'
-                    : 'Not submitted'
-              }
-            />
-          )}
-          <Check done={false} label="Nhaav approval" detail="In review" />
+          {/* The two stages, kept separate: account details first, payment after. */}
+          <Check
+            done={status.account_verified}
+            label="Account details"
+            detail={status.account_verified ? 'Approved by Nhaav' : 'In review — step 1'}
+          />
+          <Check
+            done={status.payment_approved}
+            label={status.listing_payment_required ? 'Listing payment' : 'Platform fee'}
+            detail={
+              status.payment_approved
+                ? 'Verified'
+                : !status.account_verified
+                  ? 'Reviewed only after the account details are approved'
+                  : status.payment_status === 'pending'
+                    ? 'Screenshot submitted — awaiting verification'
+                    : status.payment_status === 'rejected'
+                      ? 'Rejected — correct the proof and submit it again'
+                      : 'Not submitted'
+            }
+          />
+          <Check
+            done={status.marketplace_unlocked}
+            label="Marketplace access"
+            detail={status.marketplace_unlocked ? 'Unlocked' : 'Locked until both checks pass'}
+          />
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
           <Button
@@ -725,6 +908,13 @@ export const AccountSetupBox: React.FC<AccountSetupBoxProps> = ({ onUpdated }) =
             <Link to="/payments">
               <Button variant="ghost" icon={<CreditCard size={15} />}>
                 View billing
+              </Button>
+            </Link>
+          )}
+          {status.listing_payment_required && (
+            <Link to={listingHome}>
+              <Button variant="ghost" icon={<CreditCard size={15} />}>
+                My listings
               </Button>
             </Link>
           )}

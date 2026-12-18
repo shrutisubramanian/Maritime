@@ -1,6 +1,12 @@
 import axios from 'axios';
 import { authService } from './auth';
-import { API_BASE_URL, getCsrfHeaders } from './apiEnv';
+import {
+  API_BASE_URL,
+  captureCsrfToken,
+  clearCsrfToken,
+  getCsrfHeaders,
+  retryWithFreshCsrf,
+} from './apiEnv';
 import { getDeviceHeaders } from './device';
 import { notifySessionExpired } from './sessionEvents';
 
@@ -26,7 +32,7 @@ export const apiClient = axios.create({
 // moment the session moves. The backend ignores the header for accounts that
 // have never bound a device.
 apiClient.interceptors.request.use(
-  (config) => {
+  async (config) => {
     // A FormData body (payment receipt, document, listing-fee proof) must be
     // sent as multipart with the boundary the browser generates. The instance
     // default says JSON, and a hand-written 'multipart/form-data' has no
@@ -50,7 +56,7 @@ apiClient.interceptors.request.use(
     for (const [key, value] of Object.entries(getDeviceHeaders())) {
       config.headers[key] = value;
     }
-    for (const [key, value] of Object.entries(getCsrfHeaders(method))) {
+    for (const [key, value] of Object.entries(await getCsrfHeaders(method))) {
       config.headers[key] = value;
     }
     return config;
@@ -67,11 +73,24 @@ apiClient.interceptors.request.use(
 // with an explanation). A 401 on a sign-in attempt is a normal credential error
 // and must NOT be reported as an expiry.
 apiClient.interceptors.response.use(
-  (response) => response,
-  (error) => {
+  (response) => {
+    captureCsrfToken(response.data);
+    return response;
+  },
+  async (error) => {
+    // A rotated CSRF token (login/refresh in another tab) makes this tab's
+    // in-memory token stale. Fetch the current token once and retry.
+    const retried = await retryWithFreshCsrf(error, (config) =>
+      apiClient(config),
+    ).catch((retryError) => {
+      throw retryError;
+    });
+    if (retried) return retried;
+
     if (error.response && error.response.status === 401) {
       const url: string = error.config?.url || '';
-      const isSignInAttempt = /\/(auth\/login|auth\/register|admin\/auth\/login)/.test(url);
+      const isSignInAttempt = /\/(auth\/login|auth\/register|admin\/auth\/login|auth\/refresh)/.test(url);
+      clearCsrfToken();
       const hadUser = Boolean(authService.getStoredUser());
       if (hadUser) {
         authService.removeStoredUser();

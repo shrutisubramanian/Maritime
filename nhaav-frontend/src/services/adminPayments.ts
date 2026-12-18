@@ -28,6 +28,11 @@ export interface PendingPayment {
   submitted_at: string | null;
   submitted_by: string | null;
   submitted_by_email: string | null;
+  /**
+   * Stage 1 of the account: whether its details are approved. The payment
+   * cannot be verified until they are (the server refuses with a 409).
+   */
+  owner_account_verified?: boolean;
   notes: string | null;
   receipt_filename: string;
   receipt_available: boolean;

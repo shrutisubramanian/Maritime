@@ -260,7 +260,10 @@ export const ProviderVerification: React.FC<ProviderVerificationProps> = ({ role
   }, [selectedProfileId, fetchProviderDetail]);
 
   // Action Handler (Approve / Reject / Under Review)
-  const handleAction = async (action: 'approve' | 'reject' | 'under_review', reason?: string) => {
+  const handleAction = async (
+    action: 'approve' | 'approve_account' | 'reject' | 'under_review',
+    reason?: string,
+  ) => {
     if (!selectedProfileId) return;
     setActionLoading(true);
     setActionFeedback(null);
@@ -553,9 +556,9 @@ export const ProviderVerification: React.FC<ProviderVerificationProps> = ({ role
               }}
             >
               <div>
-                <p style={{ fontSize: '0.6rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.15em', color: C.text, margin: '0 0 12px' }}>Ready To Approve</p>
+                <p style={{ fontSize: '0.6rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.15em', color: C.text, margin: '0 0 12px' }}>Ready For Account Review</p>
                 <h3 style={{ fontFamily: M, fontWeight: 800, fontSize: '2rem', color: C.text, letterSpacing: '-0.04em', margin: '0 0 8px' }}>{stats.ready_for_approval}</h3>
-                <p style={{ fontSize: '0.7rem', color: C.text, margin: 0 }}>{readyOnly ? 'Showing only these' : 'Paid + documents in'}</p>
+                <p style={{ fontSize: '0.7rem', color: C.text, margin: 0 }}>{readyOnly ? 'Showing only these' : 'Documents in · details to review'}</p>
               </div>
               <div style={{ padding: 12, background: C.successDim, borderRadius: 12, flexShrink: 0 }}>
                 <span className="material-symbols-outlined" style={{ color: C.success }}>task_alt</span>
@@ -1682,16 +1685,57 @@ export const ProviderVerification: React.FC<ProviderVerificationProps> = ({ role
 
                   {/* ACTION CONTROL BUTTONS */}
                   <div style={{ display: 'flex', gap: '1rem', paddingTop: '1.5rem', borderTop: `1px solid ${C.border}` }}>
+                    {/* STAGE 1 — account details. Payment review stays closed until
+                        this is approved, so it is offered as its own decision. */}
+                    {!activeDetail.account_details_approved && (
+                      <button
+                        disabled={actionLoading || activeDetail.approval_blockers.length > 0}
+                        onClick={() => handleAction('approve_account')}
+                        title={
+                          activeDetail.approval_blockers.length > 0
+                            ? 'Waiting on the verification documents'
+                            : 'Approve the account/business details only — the payment is reviewed afterwards'
+                        }
+                        style={{
+                          padding: '0.85rem 1.5rem',
+                          borderRadius: 12,
+                          background: 'var(--bg-glass)',
+                          color: C.text,
+                          border: `1px solid ${C.borderV}`,
+                          fontFamily: I,
+                          fontWeight: 700,
+                          fontSize: '0.85rem',
+                          cursor:
+                            actionLoading || activeDetail.approval_blockers.length > 0
+                              ? 'not-allowed'
+                              : 'pointer',
+                          opacity:
+                            actionLoading || activeDetail.approval_blockers.length > 0 ? 0.55 : 1,
+                        }}
+                      >
+                        <span className="material-symbols-outlined" style={{ fontSize: '1rem' }}>
+                          fact_check
+                        </span>{' '}
+                        Approve account details
+                      </button>
+                    )}
                     <button
-                      disabled={actionLoading || activeDetail.approval_blockers.length > 0}
+                      disabled={
+                        actionLoading ||
+                        activeDetail.approval_blockers.length > 0 ||
+                        (activeDetail.role === 'client' &&
+                          (activeDetail.payment_blockers?.length ?? 0) > 0)
+                      }
                       onClick={() => handleAction('approve')}
                       title={
-                        activeDetail.approval_blockers.length > 0
-                          ? activeDetail.role === 'client'
-                            ? 'Waiting on the documents and the bank transfer'
-                            : 'Waiting on the verification documents'
-                          : activeDetail.role === 'client'
-                            ? 'Approve and issue the purchased passes'
+                        activeDetail.role === 'client'
+                          ? activeDetail.payment_blockers?.includes('account_details_pending')
+                            ? 'Approve the account details first (stage 1)'
+                            : activeDetail.payment_blockers?.includes('payment_required')
+                              ? 'Waiting on the bank transfer'
+                              : 'Approve and issue the purchased passes'
+                          : activeDetail.approval_blockers.length > 0
+                            ? 'Waiting on the verification documents'
                             : 'Approve this vendor (their listings go live once a showcase payment is verified)'
                       }
                       style={{
@@ -1704,19 +1748,30 @@ export const ProviderVerification: React.FC<ProviderVerificationProps> = ({ role
                         fontWeight: 700,
                         fontSize: '0.9rem',
                         border: 'none',
-                        cursor: actionLoading || activeDetail.approval_blockers.length > 0 ? 'not-allowed' : 'pointer',
+                        cursor:
+                          actionLoading ||
+                          activeDetail.approval_blockers.length > 0 ||
+                          (activeDetail.role === 'client' &&
+                            (activeDetail.payment_blockers?.length ?? 0) > 0)
+                            ? 'not-allowed'
+                            : 'pointer',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
                         gap: 8,
                         boxShadow: '0 8px 20px rgba(37,99,235,0.2)',
-                        opacity: actionLoading || activeDetail.approval_blockers.length > 0 ? 0.55 : 1,
+                        opacity:
+                          actionLoading ||
+                          activeDetail.approval_blockers.length > 0 ||
+                          (activeDetail.role === 'client' &&
+                            (activeDetail.payment_blockers?.length ?? 0) > 0)
+                            ? 0.55
+                            : 1,
                         transition: 'transform 0.15s',
                       }}>
                       <span className="material-symbols-outlined">check_circle</span>
                       {activeDetail.role === 'client' ? 'Approve & Issue Passes' : 'Approve Vendor'}
                     </button>
-
                     <button
                       disabled={actionLoading}
                       onClick={() => setModalType('under_review')}

@@ -35,7 +35,9 @@ function contentSecurityPolicy(apiOrigin: string, configuredApiUrl: string): Plu
         "img-src 'self' data: blob: https:",
         "media-src 'self' data: blob: https:",
         `connect-src 'self' ${apiOrigin}`,
-        "frame-ancestors 'none'",
+        // frame-ancestors and sandbox are IGNORED in a <meta> CSP. The
+        // Hostinger .htaccess sends frame-ancestors 'none' as a real HTTP
+        // header (together with X-Frame-Options: DENY).
         "base-uri 'self'",
         "form-action 'self'",
         "object-src 'none'",

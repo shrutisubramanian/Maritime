@@ -11,8 +11,8 @@ const inter: React.CSSProperties = { fontFamily: "'Inter', sans-serif" };
 /** Brand primitives that must not follow the in-app light/dark preference. */
 const CHIFFON = '#FFF36D';
 const YALE = '#0D3B66';
-/** Moonstone Blue #4C9DB0 at ~32% over white — the switcher surface. */
-const MOONSTONE_SURFACE = '#62A9BA';
+/** Original FAQ accordion box fill (pale ice blue). Keep the FAQ boxes in this colour. */
+const FAQ_BOX_BG = '#E7F1F4';
 
 const wrap = (max = 1120): React.CSSProperties => ({
   maxWidth: max,
@@ -177,22 +177,19 @@ const LISTING_STEPS: { title: string; text: string }[] = [
  */
 type Audience = 'clients' | 'providers';
 
-const AUDIENCE_TABS: { id: Audience; tab: string }[] = [
-  { id: 'clients', tab: 'Clients & Buyers' },
-  { id: 'providers', tab: 'Supply & Service Providers' },
-];
-
 type PlanCopy = Omit<PlanProps, 'onSelect'>;
 
 const PLANS_BY_AUDIENCE: Record<Audience, {
   eyebrow: string;
   title: string;
   blurb: string;
+  audienceLabel: string;
   fineprint: string;
   plans: PlanCopy[];
 }> = {
   clients: {
     eyebrow: 'Platform Access Plans',
+    audienceLabel: 'Clients',
     title: 'Choose monthly flexibility or annual value.',
     blurb: 'Each plan provides account-level access passes for using Nhaav.',
     fineprint:
@@ -234,6 +231,7 @@ const PLANS_BY_AUDIENCE: Record<Audience, {
   },
   providers: {
     eyebrow: 'Listing visibility plans',
+    audienceLabel: 'Supply and Service Providers',
     title: 'One listing. One clear price.',
     blurb:
       'Suppliers and service providers pay for the marketplace visibility of a single listing — for one month or ' +
@@ -275,7 +273,26 @@ const PLANS_BY_AUDIENCE: Record<Audience, {
   },
 };
 
+/**
+ * OWNER REVIEW FLAG: The updated FAQ says a vendor listing fee includes platform
+ * access during the listing period. Other pricing copy on this page still says
+ * platform access plans are separate and that each listing fee covers one listing.
+ * Multi-port and multi-service charges are not defined. Pricing logic and copy
+ * beyond the requested FAQ updates were left unchanged for owner review.
+ */
 const SHARED_FAQ: { q: string; a: string }[] = [
+  {
+    q: 'Are platform subscriptions and listing fees the same?',
+    a: 'Yes. For vendors, the applicable listing fee includes platform access during the listing period. Additional charges may apply if you wish to list multiple ports or multiple services.',
+  },
+  {
+    q: 'Does payment guarantee that my listing will be published?',
+    a: 'Yes. Once your payment has been confirmed and your company details, supporting documents and listing information have been verified and approved, we will ensure that your listing is published as soon as possible.',
+  },
+  {
+    q: 'Does paying the listing fee guarantee customers or enquiries?',
+    a: 'The platform is built keeping in mind the advancement in technology and the fact that almost all enquiries are searched online these days.\n\nWe believe that all entities connected with the entire Maritime fraternity will be viewing your listing and may convert into positive leads, enquiries, sales and contracts when the need arises and as long as your company profile is visible on the platform',
+  },
   {
     q: 'How long does a marketplace listing remain visible?',
     a: 'For the visibility period you paid for — one month or twelve months from activation, subject to Nhaav’s listing policies.',
@@ -285,94 +302,22 @@ const SHARED_FAQ: { q: string; a: string }[] = [
     a: 'An expired listing is removed from the active marketplace. You can follow the available renewal or new-listing process to publish again.',
   },
   {
-    q: 'Does payment guarantee that my listing will be published?',
-    a: 'No. Payment verification and any required listing review must be completed before activation.',
-  },
-  {
-    q: 'Does paying the listing fee guarantee customers or enquiries?',
-    a: 'No. The fee covers the listing’s marketplace visibility period. It does not guarantee leads, sales, contracts, or enquiries.',
-  },
-  {
     q: 'How are payments verified?',
     a: 'You submit your bank-transfer reference, payment date, amount, and receipt. The Nhaav team reviews the details before confirming the payment.',
   },
 ];
 
-const FAQ_BY_AUDIENCE: Record<Audience, { q: string; a: string }[]> = {
-  clients: [
-    {
-      q: 'Are platform subscriptions and listing fees the same?',
-      a: 'No. Platform access subscriptions provide access passes for your account. Marketplace listing fees are charged separately for each listing published by a supplier or service provider.',
-    },
-    {
-      q: 'Can I share my access passes with my company or team?',
-      a: 'No. Access passes belong to the account that purchased them and cannot be pooled or transferred to other accounts.',
-    },
-    ...SHARED_FAQ,
-  ],
-  providers: [
-    {
-      q: 'What does the listing fee cover?',
-      a: 'One marketplace listing and its visibility period: ₹1,000 + GST for one month, or ₹10,000 + GST for twelve months. Platform access plans are separate.',
-    },
-    {
-      q: 'Why is the twelve-month listing better value?',
-      a: 'Twelve months at the one-month rate would cost ₹12,000 + GST. The twelve-month listing is ₹10,000 + GST for the same single listing.',
-    },
-    {
-      q: 'When does my listing go live?',
-      a: 'Once your onboarding formalities are complete and the Nhaav team has confirmed your payment.',
-    },
-    ...SHARED_FAQ,
-  ],
-};
-
-const AudienceSwitcher: React.FC<{ value: Audience; onChange: (a: Audience) => void }> = ({ value, onChange }) => {
-  const { tokens: C } = useTheme();
-  return (
-    <div
-      role="tablist"
-      aria-label="Pricing audience"
-      style={{
-        display: 'inline-flex',
-        gap: 4,
-        padding: 4,
-        borderRadius: 12,
-        background: MOONSTONE_SURFACE,
-        border: `1px solid ${C.border}`,
-        margin: '0 0 2rem',
-        flexWrap: 'wrap',
-      }}
-    >
-      {AUDIENCE_TABS.map(t => {
-        const active = t.id === value;
-        return (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            onClick={() => onChange(t.id)}
-            style={{
-              padding: '9px 18px',
-              borderRadius: 9,
-              border: 'none',
-              background: active ? YALE : 'transparent',
-              color: active ? CHIFFON : YALE,
-              fontFamily: inter.fontFamily,
-              fontSize: '0.82rem',
-              fontWeight: 700,
-              cursor: 'pointer',
-              transition: 'background 0.15s ease, color 0.15s ease',
-            }}
-          >
-            {t.tab}
-          </button>
-        );
-      })}
-    </div>
-  );
-};
+const FAQ_ITEMS: { q: string; a: string }[] = [
+  {
+    q: 'When does my listing go live?',
+    a: 'Once your onboarding formalities are complete and the Nhaav team has confirmed your payment.',
+  },
+  {
+    q: 'Can I share my access passes with my company or team?',
+    a: 'Yes. As long as you are using the same log in ID credentials.',
+  },
+  ...SHARED_FAQ,
+];
 
 const StepList: React.FC<{ steps: { title: string; text: string }[]; ink: string; soft: string; accent: string }> = ({ steps, ink, soft, accent }) => (
   <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '1.1rem' }}>
@@ -409,17 +354,7 @@ const StepList: React.FC<{ steps: { title: string; text: string }[]; ink: string
 export default function PricingPage() {
   const navigate = useNavigate();
   const { tokens: C } = useTheme();
-  const { isAuthenticated, user } = useAuth();
-
-  // A vendor account is shown the listing plans; everyone else — including a
-  // visitor who has not signed in yet — starts on the access-pass plans and can
-  // switch. `chosen` stays null until a tab is actually clicked, so the restored
-  // session still decides the default.
-  const roleAudience: Audience =
-    user?.role === 'provider' || user?.role === 'supplier' ? 'providers' : 'clients';
-  const [chosen, setChosen] = React.useState<Audience | null>(null);
-  const audience = chosen ?? roleAudience;
-  const copy = PLANS_BY_AUDIENCE[audience];
+  const { isAuthenticated } = useAuth();
 
   const goToCheckout = React.useCallback(() => {
     navigate(isAuthenticated ? '/payments' : '/register');
@@ -458,27 +393,37 @@ export default function PricingPage() {
         </section>
 
         {/* ══ PLANS ═══════════════════════════════════════════ */}
-        <section style={{ marginTop: 'clamp(3rem, 7vw, 5rem)' }}>
-          <div style={wrap()}>
-            <div style={{ marginBottom: '2rem', maxWidth: 720 }}>
-              <span style={{ ...label, color: C.cyan }}>{copy.eyebrow}</span>
-              <h2 style={{ ...sectionTitle, color: YALE }}>{copy.title}</h2>
-              <p style={{ ...body, color: YALE }}>{copy.blurb}</p>
-            </div>
+        {(['providers', 'clients'] as Audience[]).map((aud, index) => {
+          const copy = PLANS_BY_AUDIENCE[aud];
+          return (
+            <section
+              key={aud}
+              style={{ marginTop: index === 0 ? 'clamp(3rem, 7vw, 5rem)' : 'clamp(3.5rem, 8vw, 6rem)' }}
+            >
+              <div style={wrap()}>
+                <div style={{ marginBottom: '2rem', maxWidth: 720 }}>
+                  <span style={{ ...label, color: C.cyan }}>{copy.eyebrow}</span>
+                  <h2 style={{ ...sectionTitle, color: YALE }}>{copy.title}</h2>
+                  <p style={{ ...body, color: YALE }}>{copy.blurb}</p>
+                </div>
 
-            <AudienceSwitcher value={audience} onChange={a => setChosen(a)} />
+                <div style={{ ...manrope, fontWeight: 800, fontSize: '0.95rem', letterSpacing: '0.02em', color: YALE, marginBottom: '0.9rem' }}>
+                  {copy.audienceLabel}
+                </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 'clamp(1.25rem, 3vw, 2rem)', alignItems: 'stretch' }}>
-              {copy.plans.map(plan => (
-                <PlanCard key={plan.name} {...plan} onSelect={goToCheckout} />
-              ))}
-            </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 'clamp(1.25rem, 3vw, 2rem)', alignItems: 'stretch' }}>
+                  {copy.plans.map(plan => (
+                    <PlanCard key={plan.name} {...plan} onSelect={goToCheckout} />
+                  ))}
+                </div>
 
-            <p style={{ ...body, fontSize: '0.8rem', color: YALE, marginTop: '1.5rem', maxWidth: 820 }}>
-              {copy.fineprint}
-            </p>
-          </div>
-        </section>
+                <p style={{ ...body, fontSize: '0.8rem', color: YALE, marginTop: '1.5rem', maxWidth: 820 }}>
+                  {copy.fineprint}
+                </p>
+              </div>
+            </section>
+          );
+        })}
 
         {/* ══ LISTING FEE ═════════════════════════════════════ */}
         <section style={{ marginTop: 'clamp(3.5rem, 8vw, 6rem)' }}>
@@ -594,11 +539,11 @@ export default function PricingPage() {
               <h2 style={{ ...sectionTitle, color: YALE }}>Frequently asked questions</h2>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              {FAQ_BY_AUDIENCE[audience].map(({ q, a }) => (
+              {FAQ_ITEMS.map(({ q, a }) => (
                 <details
                   key={q}
                   style={{
-                    background: C.bgCard,
+                    background: FAQ_BOX_BG,
                     border: `1px solid ${C.border}`,
                     borderRadius: 16,
                     padding: '1.1rem 1.25rem',
@@ -623,7 +568,13 @@ export default function PricingPage() {
                       expand_more
                     </span>
                   </summary>
-                  <p style={{ ...body, fontSize: '0.875rem', color: YALE, marginTop: '0.75rem' }}>{a}</p>
+                  <div style={{ marginTop: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                    {a.split('\n\n').map((paragraph, index) => (
+                      <p key={index} style={{ ...body, fontSize: '0.875rem', color: YALE, margin: 0 }}>
+                        {paragraph}
+                      </p>
+                    ))}
+                  </div>
                 </details>
               ))}
             </div>

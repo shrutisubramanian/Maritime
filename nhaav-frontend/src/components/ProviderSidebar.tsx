@@ -24,9 +24,12 @@ export const ProviderSidebar: React.FC<{ activePath?: string }> = ({ activePath 
   const navigate = useNavigate();
   const location = useLocation();
   const currentPath = activePath || location.pathname;
-  const { logout } = useAuth();
+  const { logout, user } = useAuth();
   const { tokens: C, isDark, toggleTheme } = useTheme();
   const isMobile = useIsMobile();
+  // One sidebar component serves both vendor roles (quotations, jobs, ...):
+  // label it for the role that is actually signed in.
+  const hubLabel = user?.role === 'supplier' ? 'Supplier Hub' : 'Provider Hub';
 
   const [isOpen, setIsOpen] = useState<boolean>(() => {
     const saved = localStorage.getItem('nhaav_sidebar_open');
@@ -209,7 +212,7 @@ export const ProviderSidebar: React.FC<{ activePath?: string }> = ({ activePath 
             <div>
               <BrandLogo height={28} />
               <p style={{ fontSize: '0.55rem', textTransform: 'uppercase', letterSpacing: '0.18em', color: C.dim, fontWeight: 600, margin: '3px 0 0', whiteSpace: 'nowrap' }}>
-                Provider Hub
+                {hubLabel}
               </p>
             </div>
           </div>

@@ -6,8 +6,8 @@ import { apiClient } from './apiClient';
  * Vendors have no usage passes and no session time limit; their money buys
  * marketplace showcase time, and there are two approved choices:
  *
- *   ₹1,000  -> 1 month   (30 days)
- *   ₹10,000 -> 1 year    (365 days)
+ *   ₹1,000  + GST -> 1 month   (30 days)
+ *   ₹10,000 + GST -> 1 year    (365 days)
  *
  * There is no card/UPI gateway: the vendor transfers the chosen amount by bank
  * and submits the UTR + receipt here, and an admin's VERIFIED decision is the
@@ -22,7 +22,13 @@ export interface ListingFeePlan {
   code: 'month' | 'year';
   /** "1 month" / "1 year" — the server's own label. */
   label: string;
-  /** 100000 = ₹1,000 */
+  /** Base price before tax: 100000 = ₹1,000, 1000000 = ₹10,000. */
+  base_amount_paise?: number;
+  /** GST rate applied, in whole percent (18 = 18%). */
+  gst_rate_percent?: number;
+  /** GST amount in paise (18000 = ₹180 on the monthly plan). */
+  gst_amount_paise?: number;
+  /** TOTAL payable, GST included: 118000 = ₹1,180 on the monthly plan. */
   amount_paise: number;
   /** 30 / 365 */
   period_days: number;
@@ -38,6 +44,10 @@ export interface ListingFeeInstructions {
   account_type: string | null;
   instructions: string | null;
   currency: string;
+  /** The default plan's base price, GST and total. */
+  base_amount_paise?: number;
+  gst_rate_percent?: number;
+  gst_amount_paise?: number;
   /** The default (cheapest) plan's amount: 100000 = ₹1,000 */
   amount_paise: number;
   /** The default plan's period: 30 */
@@ -59,7 +69,11 @@ export interface ListingFee {
   listing_type: 'service' | 'supply';
   listing_id: string;
   listing_name: string;
+  /** The amount transferred: base + GST. */
   amount_paise: number;
+  base_amount_paise?: number | null;
+  gst_rate_percent?: number | null;
+  gst_amount_paise?: number | null;
   currency: string;
   period_days: number;
   /** Which showcase plan this payment bought (`month` / `year`). */

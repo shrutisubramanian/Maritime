@@ -5,6 +5,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { HeroSection } from '../../components/blocks/hero-section-5';
 import { BrandLogo } from '../../components/BrandLogo';
 import { SupportModal } from '../../components/SupportModal';
+import { VisitorStats } from '../../components/VisitorStats';
 
 const GRID_C = {
   light: 'radial-gradient(circle at 1px 1px, rgba(15,23,42,0.18) 1px, transparent 0)',
@@ -271,6 +272,7 @@ export default function LandingPage() {
       <HeroSection />
 
       <main style={{ paddingTop: 0 }}>
+        <VisitorStats />
 
         {/* ══ PROBLEM ═════════════════════════════════════════════ */}
         <section id="problems" style={{ background: C.bg, padding: '6rem 0', position: 'relative', overflow: 'hidden', transition: 'background 0.3s ease' }}>

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { documentsService } from '../../../services/documents';
+import { documentsService, documentUploadErrorMessage } from '../../../services/documents';
 import { BrandLogo } from '../../../components/BrandLogo';
 
 /*
@@ -109,6 +109,7 @@ export const Verification: React.FC = () => {
       setUploadNotice(null);
       let okCount = 0;
       let failCount = 0;
+      let firstError: string | null = null;
       for (const file of files) {
         try {
           // Generic uploads are reviewed by an administrator; they do not use
@@ -118,12 +119,15 @@ export const Verification: React.FC = () => {
         } catch (fileError) {
           console.error(fileError);
           failCount++;
+          if (!firstError) {
+            firstError = documentUploadErrorMessage(fileError, 'Upload failed. Check the file type and try again.');
+          }
         }
       }
       if (failCount > 0 && okCount === 0) {
-        setLastUploadError('Upload failed for all files. Check the file type and try again.');
+        setLastUploadError(firstError || 'Upload failed for all files. Check the file type and try again.');
       } else if (failCount > 0) {
-        setLastUploadError(`${okCount} uploaded, ${failCount} failed. Check the document list below.`);
+        setLastUploadError(`${okCount} uploaded, ${failCount} failed.${firstError ? ` ${firstError}` : ' Check the document list below.'}`);
       } else {
         setUploadNotice(`${okCount} document${okCount === 1 ? '' : 's'} uploaded for admin review.`);
       }

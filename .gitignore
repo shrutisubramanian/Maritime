@@ -12,6 +12,8 @@ backups/
 
 # Environment
 .env
+# Production frontend build config (may contain deployment URLs; keep local)
+nhaav-frontend/.env.production
 
 # Node
 node_modules/

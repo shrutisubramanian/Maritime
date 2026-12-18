@@ -1,4 +1,5 @@
 import { apiClient } from './apiClient';
+import { clearCsrfToken } from './apiEnv';
 import { getDeviceId, getDeviceLabel } from './device';
 
 
@@ -164,6 +165,8 @@ export const authService = {
       await apiClient.post(`/auth/logout`);
     } catch {
       // Network down / session already ended — local logout proceeds regardless.
+    } finally {
+      clearCsrfToken();
     }
   },
 

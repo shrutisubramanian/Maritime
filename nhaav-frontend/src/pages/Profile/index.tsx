@@ -21,12 +21,14 @@ import {
 /*
  * User profile — the account's HOME while it is still locked.
  *
- * A freshly verified account is confined here (its verification documents and
- * the payment flow are the only other reachable pages) until an admin approves
- * it and, for a client, the platform fee is verified. The page therefore opens
- * with the account-setup box, which walks the account through its profile, the
- * payment and the review in that order — driven by GET /access/onboarding, the
- * same state the backend and the route guard enforce.
+ * A freshly verified account is confined here (its verification documents, its
+ * listings and the payment flow are the only other reachable pages) until an
+ * admin approves BOTH stages: the account details first, then the payment — the
+ * client platform fee, or a per-listing showcase payment for a vendor. The page
+ * therefore opens with the account-setup box, which walks the account through
+ * its profile, the payment and the two reviews in that order — driven by
+ * GET /access/onboarding, the same state the backend and the route guard
+ * enforce.
  *
  * No placeholder personal data and no dead buttons: name/email come from the
  * signed-in account, company details are edited on the company-profile page,
@@ -69,6 +71,10 @@ const ProfilePage: React.FC = () => {
   }, [load]);
 
   const paysPlatformFee = status?.payment_required ?? false;
+  const paysPerListing = status?.listing_payment_required ?? false;
+  // `/dashboard` is the documents dashboard; a vendor's payable listings live
+  // on its own role-specific listing screen (where the Publish dialog is).
+  const listingHome = user?.role === 'supplier' ? '/supplier/catalog' : '/provider/services';
 
   return (
     <div
@@ -217,7 +223,7 @@ const ProfilePage: React.FC = () => {
 
       {/* ── Subscription / passes ─────────────────────────────────────────── */}
       {/* Clients buy access passes with the platform fee; vendors have no
-          passes and no session limit, so this card is not shown to them. */}
+          passes and no session limit — they pay per listing instead. */}
       {paysPlatformFee && (
         <Card
           title="Subscription"
@@ -231,6 +237,24 @@ const ProfilePage: React.FC = () => {
           <Link to="/payments">
             <Button variant="outline" icon={<ArrowRight size={16} />}>
               {status?.subscription_active ? 'View my subscription' : 'Go to billing'}
+            </Button>
+          </Link>
+        </Card>
+      )}
+
+      {paysPerListing && (
+        <Card
+          title="Listing payments"
+          subtitle={
+            status?.listing_payment_active
+              ? 'A paid listing window is running. Each additional listing needs its own payment.'
+              : 'Each listing is paid for separately: ₹1,000 + GST for 1 month, ₹10,000 + GST for 12 months. The window starts when the payment is verified.'
+          }
+          action={<CreditCard size={18} style={{ color: 'var(--text-muted)' }} />}
+        >
+          <Link to={listingHome}>
+            <Button variant="outline" icon={<ArrowRight size={16} />}>
+              Go to my listings
             </Button>
           </Link>
         </Card>

@@ -19,7 +19,7 @@ export interface VerificationStats {
   approved: number;
   rejected: number;
   total: number;
-  /** Accounts with documents submitted AND a bank transfer awaiting review. */
+  /** Accounts whose documents are in and whose DETAILS are not yet approved. */
   ready_for_approval: number;
   /** Echoed by the server: which queue these counts describe. */
   scope?: VerificationRoleScope | 'all';
@@ -127,9 +127,16 @@ export interface ProviderVerificationItem {
   documents: ProviderDocumentItem[];
   /** Pending bank transfer, if the account has submitted one. */
   payment: PendingPaymentSummary | null;
-  /** `documents_required` / `payment_required` — empty means approvable. */
+  /** Stage 1 blockers (`documents_required`); empty means approvable. */
   approval_blockers: string[];
   ready_for_approval: boolean;
+  /** Stage 1 state: the account/business details decision. */
+  account_details_status?: string;
+  account_details_approved?: boolean;
+  /** Stage 2 is only available once stage 1 is approved. */
+  payment_stage_available?: boolean;
+  /** Why the payment cannot be decided yet (`account_details_pending`, ...). */
+  payment_blockers?: string[];
 }
 
 export interface ProviderVerificationDetail extends ProviderVerificationItem {
@@ -170,6 +177,15 @@ export interface ProviderVerificationDetail extends ProviderVerificationItem {
   last_reviewed_at?: string | null;
   last_reviewed_by?: string | null;
   review_note?: string | null;
+  /** The whole gate as the account sees it. */
+  marketplace_unlocked?: boolean;
+  restriction_reasons?: string[];
+  /** The newest transfer, whatever its decision — so a rejection is visible. */
+  latest_payment?: (PendingPaymentSummary & {
+    status: string;
+    rejection_reason: string | null;
+    verified_at: string | null;
+  }) | null;
   /** Metadata state: approved | rejected | under_review, or the raw status. */
   decision_state?: string | null;
 }
@@ -216,10 +232,16 @@ export const adminVerificationService = {
     return response.data;
   },
 
-  updateProviderAction: async (profileId: string, action: 'approve' | 'reject' | 'under_review', reason?: string): Promise<{
+  /**
+   * `approve_account` is STAGE 1 (account details only). `approve` is the final
+   * decision: for a client it verifies the payment and issues the passes in one
+   * transaction; for a vendor it is the document-only account approval.
+   */
+  updateProviderAction: async (profileId: string, action: 'approve' | 'approve_account' | 'reject' | 'under_review', reason?: string): Promise<{
     message: string;
     payment_id?: string | null;
     passes_granted?: number | null;
+    stage?: string;
   }> => {
     const response = await adminClient.post(`/admin/verification/providers/${profileId}/action`, {
       action,

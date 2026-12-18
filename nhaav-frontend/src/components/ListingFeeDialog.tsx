@@ -67,8 +67,8 @@ interface Props {
  * Vendors have no usage passes and no session time limit. What they buy is how
  * long ONE listing is shown on the marketplace, in one of two approved plans:
  *
- *   ₹1,000  -> 1 month   (30 days)
- *   ₹10,000 -> 1 year    (365 days)
+ *   ₹1,000  + GST -> 1 month   (30 days)
+ *   ₹10,000 + GST -> 1 year    (365 days)
  *
  * It never invents bank details or prices (both come from the API, and the
  * dialog refuses to present an unconfigured account as payable) and it blocks a
@@ -122,11 +122,29 @@ export const ListingFeeDialog: React.FC<Props> = ({
   }, [open, load]);
 
   const plans = instructions?.plans ?? [
-    { code: 'month' as const, label: '1 month', amount_paise: 100_000, period_days: 30 },
-    { code: 'year' as const, label: '1 year', amount_paise: 1_000_000, period_days: 365 },
+    {
+      code: 'month' as const,
+      label: '1 month',
+      base_amount_paise: 100_000,
+      gst_rate_percent: 18,
+      gst_amount_paise: 18_000,
+      amount_paise: 118_000,
+      period_days: 30,
+    },
+    {
+      code: 'year' as const,
+      label: '1 year',
+      base_amount_paise: 1_000_000,
+      gst_rate_percent: 18,
+      gst_amount_paise: 180_000,
+      amount_paise: 1_180_000,
+      period_days: 365,
+    },
   ];
   const chosenPlan = plans.find(p => p.code === planCode) ?? plans[0];
   const amount = chosenPlan.amount_paise;
+  const baseAmount = chosenPlan.base_amount_paise ?? amount;
+  const gstRate = chosenPlan.gst_rate_percent ?? 18;
   const periodDays = chosenPlan.period_days;
   const liveExpires = expiresAt ?? status?.expires_at ?? null;
   const isLive = Boolean(status?.is_live) || Boolean(liveExpires && new Date(liveExpires) > new Date());
@@ -187,7 +205,11 @@ export const ListingFeeDialog: React.FC<Props> = ({
         <span className="material-symbols-outlined" style={{ fontSize: '0.95rem', verticalAlign: '-2px' }}>
           {isLive ? 'schedule' : 'payments'}
         </span>{' '}
-        {isLive ? 'Live' : awaiting ? 'Payment pending' : 'Publish · ₹1,000'}
+        {isLive
+          ? 'Live'
+          : awaiting
+            ? 'Payment pending'
+            : `Publish · ${formatPaise(plans[0].base_amount_paise ?? plans[0].amount_paise)} + GST`}
       </button>
 
       {open && (
@@ -351,10 +373,10 @@ export const ListingFeeDialog: React.FC<Props> = ({
                             fontFamily: 'inherit',
                           }}>
                           <span style={{ display: 'block', fontSize: '0.8rem', fontWeight: 800, color: C.text }}>
-                            {formatPaise(plan.amount_paise, instructions.currency)}
+                            {formatPaise(plan.base_amount_paise ?? plan.amount_paise, instructions.currency)} + GST
                           </span>
                           <span style={{ display: 'block', fontSize: '0.72rem', color: C.muted }}>
-                            {plan.label} on the marketplace
+                            {plan.label} on the marketplace · {formatPaise(plan.amount_paise, instructions.currency)} total
                           </span>
                         </button>
                       );
@@ -399,7 +421,7 @@ export const ListingFeeDialog: React.FC<Props> = ({
                     </p>
                   )}
                   <p style={{ margin: '0.7rem 0 0', fontSize: '0.85rem', fontWeight: 700, color: C.brand }}>
-                    Amount to transfer: {formatPaise(amount, instructions.currency)} ({chosenPlan.label} showcase)
+                    Amount to transfer: {formatPaise(amount, instructions.currency)} ({formatPaise(baseAmount, instructions.currency)} + {gstRate}% GST, {chosenPlan.label} showcase)
                   </p>
                 </div>
 

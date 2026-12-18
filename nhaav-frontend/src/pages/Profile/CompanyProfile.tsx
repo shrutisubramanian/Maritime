@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { profilesService } from '../../services/profiles';
-import { documentsService } from '../../services/documents';
+import { documentsService, documentUploadErrorMessage } from '../../services/documents';
 import { useNavigate } from 'react-router-dom';
 import { ClientSidebar } from '../../components/ClientSidebar';
 
@@ -265,6 +265,7 @@ export const CompanyProfile: React.FC = () => {
     setUploadingDoc(true);
     let uploaded = 0;
     let failed = 0;
+    let firstError: string | null = null;
     try {
       for (const file of Array.from(files)) {
         try {
@@ -275,11 +276,14 @@ export const CompanyProfile: React.FC = () => {
         } catch (e) {
           console.error(e);
           failed++;
+          if (!firstError) {
+            firstError = documentUploadErrorMessage(e, 'Please check the file type and try again.');
+          }
         }
       }
       await loadDocuments();
       if (failed > 0) {
-        alert(`${uploaded} uploaded, ${failed} failed. Please check the file type and try again.`);
+        alert(`${uploaded} uploaded, ${failed} failed.${firstError ? ` ${firstError}` : ''}`);
       } else {
         alert(`${uploaded} document${uploaded === 1 ? '' : 's'} uploaded for admin review.`);
       }

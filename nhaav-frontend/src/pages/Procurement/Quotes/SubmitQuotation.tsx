@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { quotesService } from "../../../services/quotes";
 import { requestsService } from "../../../services/requests";
-import { documentsService } from "../../../services/documents";
+import { documentsService, documentUploadErrorMessage } from "../../../services/documents";
 import { ExtractedDataGrid } from "../../../components/ExtractedDataGrid";
 import { ProviderSidebar } from "../../../components/ProviderSidebar";
 
@@ -124,21 +124,35 @@ export const SubmitQuotation:React.FC=()=>{
   const handleFileUpload = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setUploadError(null);
+    const ids: string[] = [];
     try {
-      const ids: string[] = [];
       for (let i = 0; i < files.length; i++) {
-        const response = await documentsService.uploadDocument(files[i], { document_type: "quotation" });
-        if (response.document && response.document.id) {
+        let response: any;
+        try {
+          response = await documentsService.uploadDocument(files[i], { document_type: "quotation" });
+        } catch (fileError) {
+          console.error(fileError);
+          setUploadError(documentUploadErrorMessage(fileError, "Failed to upload one or more documents."));
+          continue;
+        }
+        // A failed automatic processing run is not an attachment to submit.
+        if (response.status === 'error') {
+          setUploadError(response.message || "The document could not be processed. Please upload a readable copy.");
+          continue;
+        }
+        if (response.document && response.document.id && response.document.verification_status !== 'rejected') {
           ids.push(response.document.id);
         }
         if (response.fields) {
           setExtractedFields(response.fields);
         }
       }
-      setUploadedDocIds(prev => [...prev, ...ids]);
+      if (ids.length > 0) {
+        setUploadedDocIds(prev => [...prev, ...ids]);
+      }
     } catch (err) {
       console.error(err);
-      setUploadError("Failed to upload one or more documents.");
+      setUploadError(documentUploadErrorMessage(err, "Failed to upload one or more documents."));
     }
   };
 

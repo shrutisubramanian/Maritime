@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../../hooks/useAuth';
-import { API_BASE_URL, getCsrfHeaders } from '../../../services/apiEnv';
+import { API_BASE_URL, clearCsrfToken, getCsrfHeaders } from '../../../services/apiEnv';
 
 const C = {
   bg: 'var(--color-background)', bgCard: 'var(--color-surface)', bgCardH: 'var(--color-surface)', bgHigh: 'var(--color-surface-deep)',
@@ -358,28 +358,47 @@ export const CreateProcurementRequest: React.FC = () => {
                                 const formData = new FormData();
                                 formData.append('file', file);
                                 formData.append('document_type', documentType);
-                                const res = await fetch(`${API_BASE_URL}/documents/upload`, {
+                                const upload = async () => fetch(`${API_BASE_URL}/documents/upload`, {
                                   // The session is an httpOnly cookie, so the
                                   // request must ask for credentials to be sent;
                                   // the CSRF header proves it came from the app.
                                   credentials: 'include',
                                   method: 'POST',
-                                  headers: getCsrfHeaders('POST'),
+                                  headers: await getCsrfHeaders('POST'),
                                   body: formData,
                                 });
-                                if (res.ok) {
-                                  const data = await res.json();
-                                  if (data.status === 'success') {
-                                    setUploadedCount(c => c + 1);
+                                let res = await upload();
+                                if (res.status === 403) {
+                                  // A rotation in another tab can stale this
+                                  // token; fetch the current one and retry once.
+                                  const denied = await res.clone().json().catch(() => null);
+                                  if (typeof denied?.detail === 'string' && /csrf/i.test(denied.detail)) {
+                                    clearCsrfToken();
+                                    res = await upload();
                                   }
-                                  if (data.status === 'success' && data.fields) {
-                                    setParsedResult({
-                                      document_type: data.document_type || data.document?.document_type || undefined,
-                                      confidence: data.confidence ?? data.document?.verification_score ?? undefined,
-                                      fields: data.fields,
-                                      missing_fields: data.document?.ocr_extracted_data?.missing_fields || [],
-                                    });
-                                  }
+                                }
+                                const data = await res.json().catch(() => null);
+                                if (!res.ok) {
+                                  // The backend sends a safe, user-facing reason.
+                                  const detail = typeof data?.detail === 'string'
+                                    ? data.detail
+                                    : 'Failed to process one or more documents.';
+                                  alert(detail);
+                                  continue;
+                                }
+                                if (data?.status === 'success') {
+                                  setUploadedCount(c => c + 1);
+                                } else if (data?.status === 'error') {
+                                  alert(data.message || 'The document could not be processed.');
+                                  continue;
+                                }
+                                if (data?.status === 'success' && data.fields) {
+                                  setParsedResult({
+                                    document_type: data.document_type || data.document?.document_type || undefined,
+                                    confidence: data.confidence ?? data.document?.verification_score ?? undefined,
+                                    fields: data.fields,
+                                    missing_fields: data.document?.ocr_extracted_data?.missing_fields || [],
+                                  });
                                 }
                               }
                             } catch (err) {
