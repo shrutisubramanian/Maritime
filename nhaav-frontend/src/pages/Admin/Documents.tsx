@@ -282,7 +282,7 @@ export const AdminDocuments: React.FC = () => {
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="Search sender, email, company or filename"
-              style={{ ...inputStyle, minWidth: 280, flex: 1, maxWidth: 460 }}
+              style={{ ...inputStyle, minWidth: 'min(280px, 100%)', flex: 1, maxWidth: 460 }}
             />
             <select
               aria-label="Filter uploaded documents by status"

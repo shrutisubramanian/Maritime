@@ -14,7 +14,11 @@ import ForgotPasswordPage from '../pages/Authentication/ForgotPassword';
 import ResetPasswordPage from '../pages/Authentication/ResetPassword';
 import ResendVerificationPage from '../pages/Authentication/ResendVerification';
 import { Marketplace } from '../pages/Marketplace/Marketplace';
-import { CompanyProfilePage } from '../pages/Marketplace/CompanyProfilePage';
+// Route-level split: CompanyProfilePage pulls in Leaflet (map), which no other
+// route needs, so it is loaded on demand instead of in the initial bundle.
+const CompanyProfilePage = React.lazy(() =>
+  import('../pages/Marketplace/CompanyProfilePage').then(m => ({ default: m.CompanyProfilePage })),
+);
 import { ServiceDetails } from '../pages/Marketplace/ServiceDetails';
 import { ProviderProfile } from '../pages/Marketplace/ProviderProfile';
 import { SuppliesMarketplace } from '../pages/Marketplace/SuppliesMarketplace';

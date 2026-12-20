@@ -1,7 +1,8 @@
 # Nhaav Maritime backend — production container.
 #
 # Installs the SYSTEM OCR dependencies (tesseract-ocr, poppler-utils) that the
-# document pipeline requires — these cannot go into requirements.txt. There is
+# document pipeline requires — these cannot go into the Python requirements
+# files. There is
 # NO OCR runtime preflight in app/main.py: this image provides the binaries, but
 # a non-Docker deployment must install them itself or OCR jobs will fail at run
 # time while the process still reports healthy.
@@ -9,7 +10,8 @@
 # Required runtime environment (dashboard → Variables):
 #   ENVIRONMENT=production, DATABASE_URL, JWT_SECRET, CORS_ORIGINS,
 #   FRONTEND_URL, EMAIL_BACKEND=smtp + EMAIL_HOST/EMAIL_FROM/EMAIL_HOST_USER/
-#   EMAIL_HOST_PASSWORD, PAYMENT_BANK_ACCOUNT_HOLDER/PAYMENT_BANK_NAME/
+#   EMAIL_HOST_PASSWORD, or EMAIL_BACKEND=resend + RESEND_API_KEY/EMAIL_FROM,
+#   PAYMENT_BANK_ACCOUNT_HOLDER/PAYMENT_BANK_NAME/
 #   PAYMENT_BANK_ACCOUNT_NUMBER/PAYMENT_BANK_IFSC
 # No secrets are baked into the image.
 #
@@ -41,8 +43,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Production runtime dependencies come from the verified, hash-pinned lock.
+# requirements.txt stays the human-edited input and includes test tooling.
+# Regenerate the lock per ops/PRODUCTION_DEPENDENCY_LOCK.md.
+COPY requirements.production.lock.txt ./
+RUN pip install --no-cache-dir --require-hashes -r requirements.production.lock.txt
 
 COPY alembic.ini ./
 COPY alembic ./alembic

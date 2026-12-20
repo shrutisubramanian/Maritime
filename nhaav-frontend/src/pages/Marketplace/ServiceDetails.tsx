@@ -155,7 +155,7 @@ export const ServiceDetails: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
           <div style={{ position: 'relative', display: isMobile ? 'none' : 'block' }}>
             <span className="material-symbols-outlined" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', fontSize: '1.1rem', color: C.muted, pointerEvents: 'none' }}>search</span>
-            <input type="text" placeholder="Search services, vessels, or ports..." style={{ background: C.bgLow, border: 'none', borderRadius: 999, padding: '6px 14px 6px 34px', fontSize: '0.875rem', color: C.text, fontFamily: I, outline: 'none', width: 280 }} />
+            <input type="text" placeholder="Search services, vessels, or ports..." style={{ background: C.bgLow, border: 'none', borderRadius: 999, padding: '6px 14px 6px 34px', fontSize: '0.875rem', color: C.text, fontFamily: I, outline: 'none', width: 'min(280px, 100%)' }} />
           </div>
           <div style={{ width: 36, height: 36, borderRadius: '50%', background: C.bgLow, border: `1px solid ${C.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <span className="material-symbols-outlined" style={{ fontSize: '1.2rem', color: C.muted }}>person</span>

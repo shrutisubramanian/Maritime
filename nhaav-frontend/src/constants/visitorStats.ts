@@ -2,9 +2,9 @@
  * Preview-only visitor statistics.
  *
  * These values are simulated and are used only for local design previews.
- * The homepage component is hidden in production (`import.meta.env.PROD`)
- * until genuine statistics are available. Change the preview configuration
- * here only.
+ * The homepage component is hidden in production (`import.meta.env.DEV` is
+ * false in a production build) until genuine statistics are available. Change
+ * the preview configuration here only.
  */
 export interface VisitorStatsPreviewConfig {
   previewEnabled: boolean;

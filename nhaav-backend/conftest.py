@@ -86,6 +86,7 @@ for _name in (
     "EMAIL_HOST_USER",
     "EMAIL_HOST_PASSWORD",
     "EMAIL_FROM",
+    "RESEND_API_KEY",
     "SMTP_BACKEND",
     "SMTP_HOST",
     "SMTP_USERNAME",

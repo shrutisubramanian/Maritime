@@ -473,7 +473,7 @@ export default function ServicesPage() {
                 borderRadius: 28,
                 padding: 'clamp(1.75rem, 4vw, 3rem)',
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))',
                 gap: 'clamp(1.5rem, 4vw, 3rem)',
                 alignItems: 'center',
                 boxShadow: '0 10px 30px rgba(13,59,102,0.06)',

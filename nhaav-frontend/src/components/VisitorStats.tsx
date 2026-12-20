@@ -112,10 +112,12 @@ const StatItem: React.FC<{
 /**
  * Lightweight homepage statistics strip.
  *
- * Shown in every build, including production.
+ * Development-only preview. The values are simulated, so this component must
+ * never render in a production build: the guard reads Vite's build-time
+ * `import.meta.env.DEV`, which is `false` in `vite build` (production).
  */
 export const VisitorStats: React.FC = () => {
-  if (!VISITOR_STATS_PREVIEW.previewEnabled) {
+  if (!import.meta.env.DEV || !VISITOR_STATS_PREVIEW.previewEnabled) {
     return null;
   }
 

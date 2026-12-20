@@ -151,11 +151,9 @@ export const CreateProcurementRequest: React.FC = () => {
             <input type="text" placeholder="Search infrastructure..." style={{ background: C.bgLowest, border: 'none', borderRadius: 999, padding: '6px 14px 6px 34px', fontSize: '0.875rem', color: C.text, fontFamily: I, outline: 'none', width: 256 }} />
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            {['help','apps'].map(icon => (
-              <button key={icon} style={{ background: 'none', border: 'none', cursor: 'pointer', color: C.muted, display: 'flex' }}>
-                <span className="material-symbols-outlined">{icon}</span>
-              </button>
-            ))}
+            <button type="button" onClick={() => navigate('/contact')} title="Contact support" aria-label="Contact support" style={{ background: 'none', border: 'none', cursor: 'pointer', color: C.muted, display: 'flex' }}>
+              <span className="material-symbols-outlined">help</span>
+            </button>
             <div onClick={() => navigate('/company-profile')} style={{ width: 32, height: 32, borderRadius: '50%', background: 'var(--color-brand-tint)', color: C.primary, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer' }}>{(user?.full_name || user?.name || user?.email || '?').trim().charAt(0).toUpperCase()}</div>
           </div>
         </div>
@@ -303,13 +301,6 @@ export const CreateProcurementRequest: React.FC = () => {
                   <div style={{ gridColumn: 'span 2' }}>
                     <label style={lbl}>Description</label>
                     <div style={{ background: C.bgLowest, borderRadius: 12, border: `1px solid ${C.borderV}`, overflow: 'hidden' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', padding: '0.5rem 1rem', borderBottom: `1px solid ${C.border}`, color: C.muted }}>
-                        {['format_bold','format_italic','format_list_bulleted','link'].map(icon => (
-                          <button key={icon} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', display: 'flex' }}>
-                            <span className="material-symbols-outlined" style={{ fontSize: '1rem' }}>{icon}</span>
-                          </button>
-                        ))}
-                      </div>
                       <textarea rows={6} placeholder="Provide detailed specifications, technical requirements, or scope of work..." style={{ width: '100%', background: 'transparent', border: 'none', outline: 'none', padding: '1rem', fontSize: '0.875rem', color: C.text, fontFamily: I, resize: 'vertical', boxSizing: 'border-box' }} value={description} onChange={e => setDescription(e.target.value)} />
                     </div>
                   </div>
@@ -479,7 +470,6 @@ export const CreateProcurementRequest: React.FC = () => {
           <button onClick={() => navigate(-1)} style={{ padding: '0.75rem 1.5rem', borderRadius: 8, border: `1px solid ${C.borderV}`, background: 'transparent', color: C.muted, fontWeight: 600, fontSize: '0.875rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <span className="material-symbols-outlined" style={{ fontSize: '1.1rem' }}>close</span>Discard Request
           </button>
-          <button style={{ padding: '0.75rem 1.5rem', borderRadius: 8, border: `1px solid ${C.borderV}`, background: 'transparent', color: C.text, fontWeight: 600, fontSize: '0.875rem', cursor: 'pointer' }}>Save as Draft</button>
           <button disabled={loading} onClick={handlePublish} style={{ padding: '0.75rem 2.5rem', borderRadius: 8, background: 'linear-gradient(135deg, var(--color-brand), var(--color-brand-grad-end))', color: 'var(--color-on-brand)', fontWeight: 700, fontSize: '0.875rem', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem', boxShadow: '0 8px 24px rgba(76,157,176,0.2)', opacity: loading ? 0.7 : 1 }}>
             {loading ? 'Publishing...' : 'Publish Request'}
             {!loading && <span className="material-symbols-outlined" style={{ fontSize: '1.1rem' }}>send</span>}

@@ -143,7 +143,10 @@ export const OrdersPage: React.FC = () => {
                       </td>
 
                       <td style={{ padding: '1rem 1.5rem', textAlign: 'right' }}>
-                        <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: C.cyan, display: 'flex', alignItems: 'center', gap: 4, marginLeft: 'auto', fontSize: '0.75rem', fontWeight: 700 }}>
+                        <button
+                          onClick={e => { e.stopPropagation(); navigate(`/orders/${order.id}`); }}
+                          style={{ background: 'none', border: 'none', cursor: 'pointer', color: C.cyan, display: 'flex', alignItems: 'center', gap: 4, marginLeft: 'auto', fontSize: '0.75rem', fontWeight: 700 }}
+                        >
                           Details <span className="material-symbols-outlined" style={{ fontSize: '1rem' }}>arrow_forward</span>
                         </button>
                       </td>

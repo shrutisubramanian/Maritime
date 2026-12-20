@@ -73,14 +73,6 @@ export const HeaderNav: React.FC<{ glass?: boolean }> = ({ glass = false }) => {
         >
           Contact Us
         </Link>
-        <a
-          href="#"
-          style={linkStyle}
-          onMouseEnter={e => (e.currentTarget.style.color = C.primary)}
-          onMouseLeave={e => (e.currentTarget.style.color = C.brand)}
-        >
-          Security
-        </a>
       </div>
 
       <SupportModal isOpen={isSupportOpen} onClose={() => setIsSupportOpen(false)} />

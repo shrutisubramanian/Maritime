@@ -123,9 +123,12 @@ FRONTEND_URL=https://<FRONTEND-HOST>
       `app.example.com` + `api.example.com`, not unrelated domains).
 - [ ] Preflight from the real origin succeeds; a foreign origin is rejected.
 - [ ] Cookies are `Secure` outside development; HTTPS is enforced end to end.
+      Production refuses to boot when `COOKIE_SECURE=false`.
 - [ ] CSRF: unsafe methods without `X-CSRF-Token` are rejected with 403.
-- [ ] `FRONTEND_URL` points at the public app origin; verification and
-      password-reset emails use it.
+- [ ] `FRONTEND_URL` is explicitly set to the public HTTPS origin; verification
+      and password-reset emails use it. Production rejects a missing value,
+      non-HTTPS schemes, localhost/loopback/unspecified hosts, credentials,
+      query strings, fragments and URL paths.
 - [ ] CORS is tested from the **deployed** frontend origin, not localhost.
 
 ---
@@ -150,9 +153,18 @@ VITE_API_URL=https://<API-HOST>
 
 ---
 
-## 5. SMTP and transactional email
+## 5. SMTP / Resend and transactional email
 
 ```text
+# Option A — Resend HTTPS API
+EMAIL_BACKEND=resend
+RESEND_API_KEY=<RESEND-API-KEY>           # secret store only, backend only
+EMAIL_FROM=<VERIFIED-SENDER>
+EMAIL_FROM_NAME=Nhaav
+EMAIL_TIMEOUT_SECONDS=10
+SUPPORT_EMAIL=<SUPPORT-INBOX>
+
+# Option B — SMTP
 EMAIL_BACKEND=smtp
 EMAIL_HOST=<SMTP-HOST>
 EMAIL_PORT=587
@@ -163,11 +175,14 @@ EMAIL_FROM=<VERIFIED-SENDER>
 SUPPORT_EMAIL=<SUPPORT-INBOX>
 ```
 
-- [ ] `EMAIL_BACKEND=smtp`; `console` is refused in production.
-- [ ] `EMAIL_HOST`, `EMAIL_FROM`, `EMAIL_HOST_USER` and `EMAIL_HOST_PASSWORD`
-      are all present (a missing credential now blocks boot, not the first
-      registration); the sender is verified with the provider and matches the
-      authenticated account/domain.
+- [ ] `EMAIL_BACKEND` is `smtp` or `resend`; `console` is refused in production.
+- [ ] For `smtp`: `EMAIL_HOST`, `EMAIL_FROM`, `EMAIL_HOST_USER` and
+      `EMAIL_HOST_PASSWORD` are all present (a missing credential now blocks
+      boot, not the first registration); the sender is verified with the
+      provider and matches the authenticated account/domain.
+- [ ] For `resend`: `RESEND_API_KEY` and `EMAIL_FROM` are present, the sending
+      domain is verified in Resend (SPF/DKIM records added), and the API key is
+      backend-only (never in the frontend bundle, never logged).
 - [ ] TLS mode and port are correct for the provider (587 STARTTLS or 465 SSL as
       supported).
 - [ ] SPF, DKIM and DMARC are configured for the sending domain; test messages
@@ -267,7 +282,7 @@ JWT_SECRET=<32+ RANDOM CHARACTERS>          # secret store only
 | Row counts before/after | | | |
 | CORS allowed/denied origins | | | |
 | Frontend bundle has no localhost | | | |
-| SMTP delivery + SPF/DKIM/DMARC | | | |
+| SMTP/Resend delivery + SPF/DKIM/DMARC | | | |
 | `/health/ready` 200 / 503 test | | | |
 | `TRUST_PROXY_HEADERS` decision + spoof test | | | |
 | Volume mount survives restart | | | |

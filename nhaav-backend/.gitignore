@@ -51,3 +51,25 @@ uploads_local_test/**
 # Local test cache and artifacts
 .pytest_cache/
 .pytest_cache/**
+
+# Payment receipts (under uploads/ in production, but keep explicit)
+payment_receipts/
+receipts/
+
+# Private keys, certificates and SQL dumps
+*.pem
+*.key
+*.p12
+*.pfx
+*.sql
+*.sql.gz
+!ops/*.sql
+!ops/**/*.sql
+
+# Browser test artifacts and tool caches
+.playwright/
+.puppeteer/
+test-results/
+playwright-report/
+coverage/
+.vite/

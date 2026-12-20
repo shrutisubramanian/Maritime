@@ -9,7 +9,11 @@ plain-text body is the only representation that ever reaches a log sink, and
 Backends, selected by ``EMAIL_BACKEND`` (alias ``SMTP_BACKEND``):
 
 * ``smtp``    — real delivery through ``smtplib`` with STARTTLS and certificate
-  validation. Required outside local development.
+  validation.
+* ``resend``  — real delivery through the Resend HTTPS API
+  (``POST https://api.resend.com/emails``) with the backend-only
+  ``RESEND_API_KEY``. No SDK is needed: the request uses ``httpx`` so the
+  timeout, TLS verification and failure handling stay under our control.
 * ``console`` — logs a one-line summary (recipient + subject) and sends nothing.
   Intended for local development only; production refuses to boot with it, so a
   deployment can never silently pretend mail was delivered.
@@ -21,7 +25,8 @@ A backend either succeeds or raises:
 * :class:`EmailConfigurationError` — the deployment is misconfigured (missing
   host or sender). Not retryable by the user.
 * :class:`EmailDeliveryError` — the transport failed (auth, timeout, DNS,
-  socket). Retryable through the resend endpoint.
+  socket, provider rejection or rate limit). Retryable through the resend
+  endpoint.
 
 Callers decide what to do, because the right answer differs per flow:
 
@@ -33,9 +38,9 @@ Callers decide what to do, because the right answer differs per flow:
 
 Secrets
 -------
-The SMTP password is never logged, never returned in an API response, never put
-in an exception message and never sent to the frontend. Exception messages carry
-the host, port and exception *type* only.
+The SMTP password and the Resend API key are never logged, never returned in an
+API response, never put in an exception message and never sent to the frontend.
+Exception messages carry the host/port/HTTP status and exception *type* only.
 """
 import html as _html
 import logging
@@ -45,6 +50,8 @@ import ssl
 from email.message import EmailMessage
 from email.utils import formataddr, parseaddr
 from typing import Optional
+
+import httpx
 
 from app.config import settings
 
@@ -255,6 +262,89 @@ class SMTPEmailBackend:
         return True
 
 
+class ResendEmailBackend:
+    """
+    Real delivery through the Resend HTTPS API.
+
+    Uses ``POST https://api.resend.com/emails`` with the backend-only
+    ``RESEND_API_KEY``. The request always sends the three headers Resend
+    requires (``Authorization``, ``Content-Type`` and ``User-Agent``; a missing
+    User-Agent is refused by Resend's API gateway). Both the plain-text body
+    and the branded HTML alternative are sent, so every transactional workflow
+    keeps the same content through this transport.
+
+    Timeouts, connection errors, authentication rejections, provider errors and
+    rate limits all surface as :class:`EmailDeliveryError` without the API key,
+    message body or any token.
+    """
+
+    name = "resend"
+    API_URL = "https://api.resend.com/emails"
+    USER_AGENT = "Nhaav/1.0"
+
+    def __init__(
+        self,
+        api_key: str,
+        from_addr: str,
+        from_name: str = "",
+        timeout: int = 10,
+    ) -> None:
+        self._api_key = api_key
+        self.from_addr = from_addr
+        self.from_name = from_name
+        self.timeout = timeout
+
+    def _from_header(self) -> str:
+        return (
+            formataddr((self.from_name, self.from_addr))
+            if self.from_name
+            else self.from_addr
+        )
+
+    def send(self, to_email: str, subject: str, body: str) -> bool:
+        payload = {
+            "from": self._from_header(),
+            "to": [to_email],
+            "subject": subject,
+            "text": body,
+            "html": _html_document(body),
+        }
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": self.USER_AGENT,
+        }
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                response = client.post(self.API_URL, json=payload, headers=headers)
+        except httpx.TimeoutException:
+            raise EmailDeliveryError(
+                f"Resend delivery timed out after {self.timeout}s"
+            ) from None
+        except (httpx.HTTPError, OSError) as exc:
+            raise EmailDeliveryError(
+                f"Resend delivery failed ({type(exc).__name__})"
+            ) from None
+
+        status_code = response.status_code
+        if status_code >= 400:
+            if status_code == 429:
+                raise EmailDeliveryError(
+                    "Resend rate limit reached (HTTP 429); retry later"
+                ) from None
+            if status_code in (401, 403):
+                raise EmailDeliveryError(
+                    "Resend rejected the API key or sender "
+                    f"(HTTP {status_code})"
+                ) from None
+            raise EmailDeliveryError(
+                f"Resend rejected the message (HTTP {status_code})"
+            ) from None
+
+        logger.info("Sent %r to %s via Resend", subject, to_email)
+        return True
+
+
 def get_email_backend():
     """
     Build the backend named by ``EMAIL_BACKEND`` / ``SMTP_BACKEND``.
@@ -266,6 +356,23 @@ def get_email_backend():
 
     if backend == "console":
         return ConsoleEmailBackend()
+
+    if backend == "resend":
+        missing = []
+        if not settings.RESEND_API_KEY:
+            missing.append("RESEND_API_KEY")
+        if not settings.EMAIL_FROM:
+            missing.append("EMAIL_FROM (SMTP_FROM_EMAIL)")
+        if missing:
+            raise EmailConfigurationError(
+                "EMAIL_BACKEND=resend requires: " + ", ".join(missing)
+            )
+        return ResendEmailBackend(
+            api_key=settings.RESEND_API_KEY,
+            from_addr=settings.EMAIL_FROM,
+            from_name=settings.EMAIL_FROM_NAME,
+            timeout=settings.EMAIL_TIMEOUT_SECONDS,
+        )
 
     if backend == "smtp":
         missing = []
@@ -289,7 +396,7 @@ def get_email_backend():
         )
 
     raise EmailConfigurationError(
-        f"Unknown EMAIL_BACKEND {backend!r}; expected 'smtp' or 'console'."
+        f"Unknown EMAIL_BACKEND {backend!r}; expected 'smtp', 'resend' or 'console'."
     )
 
 

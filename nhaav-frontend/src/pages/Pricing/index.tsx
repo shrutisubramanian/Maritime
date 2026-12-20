@@ -429,7 +429,7 @@ export default function PricingPage() {
         <section style={{ marginTop: 'clamp(3.5rem, 8vw, 6rem)' }}>
           <div style={wrap()}>
             <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 32, padding: 'clamp(1.75rem, 4vw, 3rem)', boxShadow: '0 10px 30px rgba(13,59,102,0.06)' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 'clamp(1.5rem, 4vw, 3rem)' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: 'clamp(1.5rem, 4vw, 3rem)' }}>
 
                 <div>
                   <span style={{ ...label, color: C.cyan }}>Marketplace Listing Fee</span>

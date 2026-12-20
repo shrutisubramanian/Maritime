@@ -37,12 +37,15 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   // No theme lookup needed any more: the night theme is also a light surface,
   // so 'auto' keeps the blue artwork in both modes.
   const resolved: 'brand' | 'light' = variant === 'auto' ? 'brand' : variant;
+  // WebP copies (same artwork, ~192px tall) replace the 2172px master PNGs in
+  // the UI; the original PNGs remain in /public/brand for downloads and OG use.
   const src = resolved === 'light'
-    ? '/brand/nhaav-logo-on-dark.png'
-    : '/brand/nhaav-logo.png';
+    ? '/brand/nhaav-logo-on-dark.webp'
+    : '/brand/nhaav-logo.webp';
 
   return (
     <img
+      decoding="async"
       src={src}
       alt={alt}
       className={className}

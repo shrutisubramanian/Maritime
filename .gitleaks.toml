@@ -1,0 +1,15 @@
+# Gitleaks configuration.
+# Extend the upstream default rules and allow only the two verified false
+# positives below. Every other finding still fails the scan.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Verified false positives (non-secret constants/placeholders)"
+regexTarget = "line"
+regexes = [
+  # Public localStorage key name, not an API key.
+  '''const STORAGE_KEY = 'nhaav_vendor_agreement_acceptance_v1';''',
+  # Placeholder text in the production checklist, not a credential.
+  '''S3_SECRET_ACCESS_KEY=<secret key>''',
+]

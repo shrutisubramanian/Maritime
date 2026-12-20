@@ -6,6 +6,7 @@ import { HeroSection } from '../../components/blocks/hero-section-5';
 import { BrandLogo } from '../../components/BrandLogo';
 import { SupportModal } from '../../components/SupportModal';
 import { VisitorStats } from '../../components/VisitorStats';
+import { supportService } from '../../services/support';
 
 const GRID_C = {
   light: 'radial-gradient(circle at 1px 1px, rgba(15,23,42,0.18) 1px, transparent 0)',
@@ -19,6 +20,18 @@ const blur = (px = 20): React.CSSProperties => ({
 
 const manrope: React.CSSProperties = { fontFamily: "'Manrope', sans-serif" };
 const inter:   React.CSSProperties = { fontFamily: "'Inter', sans-serif" };
+
+/** Local calendar-date helpers (no timezone drift: dates are calendar days). */
+const startOfDay = (date: Date): Date =>
+  new Date(date.getFullYear(), date.getMonth(), date.getDate());
+const dateKey = (date: Date): string =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const parseDateKey = (key: string): Date => {
+  const [year, month, day] = key.split('-').map(Number);
+  return new Date(year, month - 1, day);
+};
+const formatCalendarDate = (key: string): string =>
+  new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }).format(parseDateKey(key));
 
 /**
  * Moonstone Blue #4C9DB0 at ~32% over white, and the solid brand accent.
@@ -144,12 +157,18 @@ export default function LandingPage() {
   const [supportsBackdropFilter, setSupportsBackdropFilter] = React.useState(true);
   const [isDemoOpen, setIsDemoOpen] = React.useState(false);
   const [isSupportOpen, setIsSupportOpen] = React.useState(false);
-  const [selectedDate, setSelectedDate] = React.useState<number>(18);
+  const today = React.useMemo(() => startOfDay(new Date()), []);
+  const [calendarMonth, setCalendarMonth] = React.useState<Date>(
+    () => new Date(today.getFullYear(), today.getMonth(), 1),
+  );
+  const [selectedDate, setSelectedDate] = React.useState<string>(() => dateKey(today));
   const [selectedTime, setSelectedTime] = React.useState<string>('10:30 AM');
   const [name, setName] = React.useState('');
   const [email, setEmail] = React.useState('');
   const [company, setCompany] = React.useState('');
-  const [isBooked, setIsBooked] = React.useState(false);
+  const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const [demoError, setDemoError] = React.useState('');
+  const [demoReference, setDemoReference] = React.useState<string | null>(null);
 
   // Handle responsive layout
   React.useEffect(() => {
@@ -189,16 +208,82 @@ export default function LandingPage() {
   const handleNavigateDashboard = React.useCallback(() => navigate('/dashboard'), [navigate]);
   const handleNavigateChooseRole = React.useCallback(() => navigate('/choose-role'), [navigate]);
 
-  const handleBookDemo = React.useCallback((e: React.FormEvent) => {
+  const calendarDays = React.useMemo(() => {
+    const year = calendarMonth.getFullYear();
+    const month = calendarMonth.getMonth();
+    const firstWeekday = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const cells: (Date | null)[] = Array.from({ length: firstWeekday }, () => null);
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      cells.push(new Date(year, month, day));
+    }
+    return cells;
+  }, [calendarMonth]);
+
+  const currentMonthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+  const canGoPrevMonth = calendarMonth.getTime() > currentMonthStart.getTime();
+  const monthLabel = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' }).format(calendarMonth);
+
+  const goPrevMonth = React.useCallback(() => {
+    setCalendarMonth(prev => {
+      const target = new Date(prev.getFullYear(), prev.getMonth() - 1, 1);
+      return target.getTime() < currentMonthStart.getTime() ? prev : target;
+    });
+  }, [currentMonthStart]);
+
+  const goNextMonth = React.useCallback(() => {
+    setCalendarMonth(prev => new Date(prev.getFullYear(), prev.getMonth() + 1, 1));
+  }, []);
+
+  const handleBookDemo = React.useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email) return;
-    setIsBooked(true);
-  }, [email]);
+    setDemoError('');
+    if (!name.trim()) { setDemoError('Please enter your full name.'); return; }
+    if (!email.trim()) { setDemoError('Please enter your work email.'); return; }
+    if (!selectedDate || !selectedTime) { setDemoError('Please select a preferred date and time slot.'); return; }
+    setIsSubmitting(true);
+    try {
+      // Uses the public contact endpoint (stored as a support ticket and
+      // emailed to the services team). This is a REQUEST only: no booking
+      // system exists, so the confirmation never claims an appointment is
+      // confirmed or an invite was sent.
+      const result = await supportService.sendContactEnquiry({
+        name: name.trim(),
+        email: email.trim(),
+        company: company.trim() || undefined,
+        inquiry_type: 'other',
+        subject: 'Request a demo',
+        message: [
+          'Demo request from the landing page.',
+          `Preferred date: ${formatCalendarDate(selectedDate)}`,
+          `Preferred time slot: ${selectedTime}`,
+          'This is a preferred time request, not a confirmed appointment.',
+        ].join('\n'),
+      });
+      setDemoReference(result.ticket_number);
+    } catch {
+      setDemoError('We could not send your demo request. Please try again, or use the Contact page.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  }, [name, email, company, selectedDate, selectedTime]);
 
   const resetBooking = React.useCallback(() => {
-    setIsBooked(false);
     setIsDemoOpen(false);
+    setDemoReference(null);
+    setDemoError('');
+    setIsSubmitting(false);
   }, []);
+
+  // Escape closes the demo dialog (keyboard accessibility).
+  React.useEffect(() => {
+    if (!isDemoOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') resetBooking();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isDemoOpen, resetBooking]);
 
   // ── Landing demo video ────────────────────────────────────────────────
   // Deliberately not autoplaying: the file is a full product walkthrough and
@@ -272,7 +357,9 @@ export default function LandingPage() {
       <HeroSection />
 
       <main style={{ paddingTop: 0 }}>
-        <VisitorStats />
+        {/* Simulated statistics are a development preview only. The build-time
+            constant lets production dead-code eliminate the component. */}
+        {import.meta.env.DEV && <VisitorStats />}
 
         {/* ══ PROBLEM ═════════════════════════════════════════════ */}
         <section id="problems" style={{ background: C.bg, padding: '6rem 0', position: 'relative', overflow: 'hidden', transition: 'background 0.3s ease' }}>
@@ -290,7 +377,7 @@ export default function LandingPage() {
               </p>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.25rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: '1.25rem' }}>
               {PROBLEMS.map(item => (
                 <div key={item.title} style={{ background: MOONSTONE_SURFACE, border: `1px solid ${C.border}`, borderRadius: 24, padding: getCardPadding() }}>
                   <div style={{ display: 'inline-flex', padding: '0.7rem', borderRadius: 14, background: MOONSTONE, marginBottom: '1.25rem' }}>
@@ -320,7 +407,7 @@ export default function LandingPage() {
               </p>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.25rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: '1.25rem' }}>
               {SOLUTIONS.map(item => (
                 <div key={item.title} style={{ background: MOONSTONE_SURFACE, border: `1px solid ${C.border}`, borderRadius: 24, padding: getCardPadding(), display: 'flex', flexDirection: 'column' }}>
                   <div style={{ display: 'inline-flex', alignSelf: 'flex-start', padding: '0.7rem', borderRadius: 14, background: MOONSTONE, marginBottom: '1.25rem' }}>
@@ -493,7 +580,7 @@ export default function LandingPage() {
         {/* ══ FOR SUPPLIERS ═══════════════════════════════════════ */}
         <section style={{ background: C.bg, padding: '0 0 6rem', transition: 'background 0.3s ease' }}>
           <div style={{ maxWidth: 1200, margin: '0 auto', padding: `0 ${getHorizontalPadding()}` }}>
-            <div style={{ background: MOONSTONE_SURFACE, border: `1px solid ${C.border}`, borderRadius: 32, padding: 'clamp(1.75rem, 4vw, 3rem)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 'clamp(1.5rem, 4vw, 3rem)', alignItems: 'center', boxShadow: '0 10px 30px rgba(13,59,102,0.06)' }}>
+            <div style={{ background: MOONSTONE_SURFACE, border: `1px solid ${C.border}`, borderRadius: 32, padding: 'clamp(1.75rem, 4vw, 3rem)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: 'clamp(1.5rem, 4vw, 3rem)', alignItems: 'center', boxShadow: '0 10px 30px rgba(13,59,102,0.06)' }}>
               <div>
                 <span style={{ ...inter, display: 'block', fontSize: '0.65rem', fontWeight: 700, letterSpacing: '0.2em', textTransform: 'uppercase', color: C.cyan, marginBottom: '0.75rem' }}>
                   For suppliers and service providers
@@ -568,9 +655,14 @@ export default function LandingPage() {
           background: isDark ? 'rgba(13, 59, 102, 0.55)' : 'rgba(15, 23, 42, 0.55)',
           ...blur(12),
           display: 'flex', alignItems: 'center', justifyContent: 'center',
-          padding: '1.5rem',
+          padding: viewportWidth < 640 ? '0.75rem' : '1.5rem',
+          overflowY: 'auto',
         }}>
-          <div style={{
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="demo-dialog-title"
+            style={{
             background: C.modalBg,
             color: C.modalText,
             borderRadius: 24,
@@ -578,14 +670,18 @@ export default function LandingPage() {
             maxWidth: 780,
             maxHeight: '90vh',
             overflowY: 'auto',
+            overflowX: 'hidden',
+            boxSizing: 'border-box',
             boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)',
             position: 'relative',
-            padding: '2.5rem',
+            padding: viewportWidth < 640 ? '1.25rem' : '2.5rem',
             border: `1px solid ${C.border}`,
             ...inter,
           }}>
             <button
+              type="button"
               onClick={resetBooking}
+              aria-label="Close demo scheduling dialog"
               style={{
                 position: 'absolute', top: 20, right: 20,
                 background: isDark ? '#F2E5B8' : '#f5f6f8', border: 'none', borderRadius: '50%',
@@ -598,35 +694,49 @@ export default function LandingPage() {
               <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: '1.25rem' }}>close</span>
             </button>
 
-            {isBooked ? (
-              <div style={{ textAlign: 'center', padding: '2rem 1rem' }}>
+            {demoReference ? (
+              <div style={{ textAlign: 'center', padding: '2rem 0.5rem' }}>
                 <div style={{ width: 64, height: 64, borderRadius: '50%', background: 'var(--color-success-tint)', color: 'var(--color-success-text)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginBottom: '1.25rem' }}>
-                  <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: '2.5rem' }}>check_circle</span>
+                  <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: '2.5rem' }}>mark_email_read</span>
                 </div>
-                <h3 style={{ ...manrope, fontWeight: 800, fontSize: '1.75rem', color: C.modalText, marginBottom: '0.5rem' }}>Demo Scheduled!</h3>
+                <h3 id="demo-dialog-title" style={{ ...manrope, fontWeight: 800, fontSize: '1.75rem', color: C.modalText, marginBottom: '0.5rem' }}>Demo request received</h3>
                 <p style={{ color: C.modalSubtext, fontSize: '0.95rem', lineHeight: 1.6, maxWidth: 460, margin: '0 auto 1.75rem' }}>
-                  Your live platform walk-through is confirmed for <strong>August {selectedDate}, 2026 at {selectedTime}</strong>. We've sent a calendar invite and video link to <strong>{email}</strong>.
+                  Your request is logged as <strong>{demoReference}</strong> for a preferred time of{' '}
+                  <strong>{formatCalendarDate(selectedDate)} at {selectedTime}</strong>.
+                  {' '}This is a request only — it is not a confirmed appointment. Our team will contact you at{' '}
+                  <strong>{email}</strong> to confirm availability.
                 </p>
-                <button onClick={resetBooking} style={{ padding: '12px 32px', background: C.cyan, color: C.onBrand, fontWeight: 700, borderRadius: 12, border: 'none', cursor: 'pointer' }}>Done</button>
+                <button type="button" onClick={resetBooking} style={{ padding: '12px 32px', background: C.cyan, color: C.onBrand, fontWeight: 700, borderRadius: 12, border: 'none', cursor: 'pointer' }}>Done</button>
               </div>
             ) : (
               <div>
                 <div style={{ marginBottom: '1.75rem' }}>
                   <span style={{ display: 'inline-block', padding: '4px 12px', borderRadius: 999, background: C.cyanDim, color: C.cyan, fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 8 }}>Live Product Walkthrough</span>
-                  <h3 style={{ ...manrope, fontWeight: 800, fontSize: '1.75rem', color: C.modalText, margin: 0 }}>Schedule a Demo</h3>
-                  <p style={{ color: C.modalSubtext, fontSize: '0.9rem', marginTop: 4 }}>Select an available date and time slot for a personalized session with a Nhaav logistics specialist.</p>
+                  <h3 id="demo-dialog-title" style={{ ...manrope, fontWeight: 800, fontSize: '1.75rem', color: C.modalText, margin: 0 }}>Schedule a Demo</h3>
+                  <p style={{ color: C.modalSubtext, fontSize: '0.9rem', marginTop: 4 }}>Select a preferred date and time slot for a personalized session with a Nhaav logistics specialist. Sending this form requests an appointment; our team confirms the actual time with you.</p>
                 </div>
 
                 <form onSubmit={handleBookDemo}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '2rem' }}>
-                    <div style={{ background: '#F2E5B8', borderRadius: 16, padding: '1.25rem', border: `1px solid ${C.border}` }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
-                        <span style={{ ...manrope, fontWeight: 700, fontSize: '0.95rem', color: C.modalText }}>August 2026</span>
+                  <div style={{ display: 'grid', gridTemplateColumns: viewportWidth < 760 ? '1fr' : '1.2fr 1fr', gap: viewportWidth < 760 ? '1.25rem' : '2rem' }}>
+                    <div style={{ background: '#F2E5B8', borderRadius: 16, padding: viewportWidth < 640 ? '0.9rem' : '1.25rem', border: `1px solid ${C.border}`, boxSizing: 'border-box', minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', marginBottom: '1rem' }}>
+                        <span style={{ ...manrope, fontWeight: 700, fontSize: '0.95rem', color: C.modalText }}>{monthLabel}</span>
                         <div style={{ display: 'flex', gap: 4 }}>
-                          <button type="button" style={{ background: isDark ? '#FFFCF2' : '#ffffff', border: `1px solid ${C.border}`, borderRadius: 6, width: 28, height: 28, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <button
+                            type="button"
+                            onClick={goPrevMonth}
+                            disabled={!canGoPrevMonth}
+                            aria-label="Previous month"
+                            style={{ background: isDark ? '#FFFCF2' : '#ffffff', border: `1px solid ${C.border}`, borderRadius: 6, width: 28, height: 28, cursor: canGoPrevMonth ? 'pointer' : 'not-allowed', opacity: canGoPrevMonth ? 1 : 0.4, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                          >
                             <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: '1rem', color: C.modalSubtext }}>chevron_left</span>
                           </button>
-                          <button type="button" style={{ background: isDark ? '#FFFCF2' : '#ffffff', border: `1px solid ${C.border}`, borderRadius: 6, width: 28, height: 28, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <button
+                            type="button"
+                            onClick={goNextMonth}
+                            aria-label="Next month"
+                            style={{ background: isDark ? '#FFFCF2' : '#ffffff', border: `1px solid ${C.border}`, borderRadius: 6, width: 28, height: 28, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                          >
                             <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: '1rem', color: C.modalSubtext }}>chevron_right</span>
                           </button>
                         </div>
@@ -638,17 +748,24 @@ export default function LandingPage() {
                         ))}
                       </div>
 
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4, marginBottom: '1.5rem' }}>
-                        {Array.from({ length: 6 }).map((_, i) => (<div key={`empty-${i}`} />))}
-                        {Array.from({ length: 31 }).map((_, i) => {
-                          const dayNum = i + 1;
-                          const isSelected = selectedDate === dayNum;
-                          const isPast = dayNum < 5;
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 4, marginBottom: '1.5rem' }}>
+                        {calendarDays.map((cell, index) => {
+                          if (!cell) return <div key={`empty-${index}`} />;
+                          const key = dateKey(cell);
+                          const isPast = cell.getTime() < today.getTime();
+                          const isSelected = selectedDate === key;
+                          const fullLabel = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }).format(cell);
                           return (
-                            <button key={dayNum} type="button" disabled={isPast} onClick={() => setSelectedDate(dayNum)}
+                            <button
+                              key={key}
+                              type="button"
+                              disabled={isPast}
+                              onClick={() => setSelectedDate(key)}
+                              aria-label={fullLabel}
+                              aria-pressed={isSelected}
                               style={{
-                                width: '100%', aspectRatio: '1', borderRadius: 10,
-                                border: 'none',
+                                width: '100%', minWidth: 0, aspectRatio: '1', borderRadius: 10,
+                                border: 'none', padding: 0,
                                 background: isSelected ? C.cyan : isPast ? 'transparent' : (isDark ? '#FFFCF2' : '#ffffff'),
                                 color: isSelected ? '#ffffff' : isPast ? C.faint : C.modalText,
                                 fontWeight: isSelected ? 700 : 500, fontSize: '0.8rem',
@@ -656,7 +773,7 @@ export default function LandingPage() {
                                 boxShadow: isSelected ? `0 4px 12px ${C.cyanDim}` : isPast ? 'none' : '0 1px 2px rgba(0,0,0,0.05)',
                                 transition: 'all 0.15s ease',
                               }}
-                            >{dayNum}</button>
+                            >{cell.getDate()}</button>
                           );
                         })}
                       </div>
@@ -690,34 +807,40 @@ export default function LandingPage() {
                       <div>
                         <div style={{ background: isDark ? '#F2E5B8' : '#f5f6f8', borderRadius: 12, padding: '1rem', marginBottom: '1.25rem', borderLeft: `4px solid ${C.cyan}` }}>
                           <div style={{ fontSize: '0.75rem', color: C.modalSubtext, fontWeight: 600 }}>Selected Appointment</div>
-                          <div style={{ ...manrope, fontWeight: 800, fontSize: '0.95rem', color: C.modalText, marginTop: 2 }}>August {selectedDate}, 2026 at {selectedTime}</div>
-                          <div style={{ fontSize: '0.75rem', color: C.cyan, fontWeight: 600, marginTop: 4 }}>30 Min Screen Share & Q&A</div>
+                          <div style={{ ...manrope, fontWeight: 800, fontSize: '0.95rem', color: C.modalText, marginTop: 2 }}>{formatCalendarDate(selectedDate)} at {selectedTime}</div>
+                          <div style={{ fontSize: '0.75rem', color: C.cyan, fontWeight: 600, marginTop: 4 }}>Preferred time · 30 Min Screen Share &amp; Q&amp;A</div>
                         </div>
 
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                           <div>
-                            <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: C.modalText, marginBottom: 4 }}>Full Name *</label>
-                            <input type="text" required placeholder="e.g. Captain James Vance" value={name} onChange={e => setName(e.target.value)}
+                            <label htmlFor="demo-name" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: C.modalText, marginBottom: 4 }}>Full Name *</label>
+                            <input id="demo-name" type="text" required autoComplete="name" placeholder="e.g. Captain James Vance" value={name} onChange={e => setName(e.target.value)}
                               style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: `1px solid ${C.modalInputBorder}`, background: C.modalInputBg, color: C.modalText, fontSize: '0.85rem', outline: 'none', boxSizing: 'border-box' }} />
                           </div>
                           <div>
-                            <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: C.modalText, marginBottom: 4 }}>Work Email *</label>
-                            <input type="email" required placeholder="james@maritimefleet.com" value={email} onChange={e => setEmail(e.target.value)}
+                            <label htmlFor="demo-email" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: C.modalText, marginBottom: 4 }}>Work Email *</label>
+                            <input id="demo-email" type="email" required autoComplete="email" placeholder="james@maritimefleet.com" value={email} onChange={e => setEmail(e.target.value)}
                               style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: `1px solid ${C.modalInputBorder}`, background: C.modalInputBg, color: C.modalText, fontSize: '0.85rem', outline: 'none', boxSizing: 'border-box' }} />
                           </div>
                           <div>
-                            <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: C.modalText, marginBottom: 4 }}>Company / Organization</label>
-                            <input type="text" placeholder="e.g. Pacific Lines Ltd." value={company} onChange={e => setCompany(e.target.value)}
+                            <label htmlFor="demo-company" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: C.modalText, marginBottom: 4 }}>Company / Organization</label>
+                            <input id="demo-company" type="text" autoComplete="organization" placeholder="e.g. Pacific Lines Ltd." value={company} onChange={e => setCompany(e.target.value)}
                               style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: `1px solid ${C.modalInputBorder}`, background: C.modalInputBg, color: C.modalText, fontSize: '0.85rem', outline: 'none', boxSizing: 'border-box' }} />
                           </div>
                         </div>
                       </div>
 
-                      <div style={{ marginTop: '1.5rem' }}>                          <button type="submit"
-                          style={{ width: '100%', padding: '14px', borderRadius: 12, background: C.cyan, color: C.onBrand, fontWeight: 700, fontSize: '0.9rem', border: 'none', cursor: 'pointer', boxShadow: `0 8px 20px ${C.cyanDim}`, transition: 'opacity 0.2s ease' }}
-                          onMouseEnter={e => (e.currentTarget.style.opacity = '0.9')}
-                          onMouseLeave={e => (e.currentTarget.style.opacity = '1')}
-                        >Confirm & Schedule Demo</button>
+                      <div style={{ marginTop: '1.5rem' }}>
+                        {demoError && (
+                          <p role="alert" style={{ margin: '0 0 0.75rem', fontSize: '0.8rem', fontWeight: 600, color: '#B3261E', lineHeight: 1.5 }}>
+                            {demoError}
+                          </p>
+                        )}
+                        <button type="submit" disabled={isSubmitting}
+                          style={{ width: '100%', padding: '14px', borderRadius: 12, background: C.cyan, color: C.onBrand, fontWeight: 700, fontSize: '0.9rem', border: 'none', cursor: isSubmitting ? 'not-allowed' : 'pointer', opacity: isSubmitting ? 0.65 : 1, boxShadow: `0 8px 20px ${C.cyanDim}`, transition: 'opacity 0.2s ease' }}
+                          onMouseEnter={e => { if (!isSubmitting) e.currentTarget.style.opacity = '0.9'; }}
+                          onMouseLeave={e => { if (!isSubmitting) e.currentTarget.style.opacity = '1'; }}
+                        >{isSubmitting ? 'Sending request…' : 'Send Demo Request'}</button>
                       </div>
                     </div>
                   </div>

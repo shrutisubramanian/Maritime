@@ -36,6 +36,10 @@ const body: React.CSSProperties = {
   margin: '0 0 0.9rem',
 };
 
+/** Stable anchor id for a section title (e.g. "Personal Data and Privacy"). */
+const sectionId = (title: string): string =>
+  title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+
 export default function TermsPage() {
   const navigate = useNavigate();
   const { tokens: C } = useTheme();
@@ -93,7 +97,7 @@ export default function TermsPage() {
             ))}
 
             {doc.sections.map((section, i) => (
-              <section key={section.title} style={{ marginBottom: '1.75rem' }}>
+              <section key={section.title} id={sectionId(section.title)} style={{ marginBottom: '1.75rem', scrollMarginTop: '7rem' }}>
                 <h3 style={{ ...manrope, fontWeight: 800, fontSize: '1rem', letterSpacing: '-0.01em', color: YALE, margin: '0 0 0.6rem' }}>
                   {i + 1}. {section.title}
                 </h3>

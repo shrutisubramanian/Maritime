@@ -48,3 +48,39 @@ backups;C/
 
 # Local test and agent artifacts
 .pytest_cache/
+
+# ── Additional defensive ignores ────────────────────────────────────────────
+# Environment variants (.env.example/.sample/.template stay tracked)
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+
+# Database dumps and SQLite copies (ops SQL files stay tracked)
+*.sql
+*.sql.gz
+*.sqlite
+*.sqlite3
+!nhaav-backend/ops/**/*.sql
+
+# Private keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+
+# Payment receipts and local upload roots (backend has its own ignores too)
+payment_receipts/
+receipts/
+
+# Browser test artifacts and tool caches
+.playwright/
+.puppeteer/
+test-results/
+playwright-report/
+coverage/
+.vite/

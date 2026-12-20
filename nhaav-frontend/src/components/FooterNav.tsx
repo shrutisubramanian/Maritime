@@ -36,10 +36,10 @@ export const FooterNav: React.FC = () => {
           onMouseEnter={e => (e.currentTarget.style.color = C.primary)}
           onMouseLeave={e => (e.currentTarget.style.color = C.brand)}
         >Terms and Conditions</Link>
-        <a href="#" style={linkStyle}
+        <Link to="/terms#personal-data-and-privacy" style={linkStyle}
           onMouseEnter={e => (e.currentTarget.style.color = C.primary)}
           onMouseLeave={e => (e.currentTarget.style.color = C.brand)}
-        >Privacy Policy</a>
+        >Personal Data &amp; Privacy</Link>
         {/* Opens the support popup instead of navigating away. */}
         <button
           type="button"

@@ -35,9 +35,18 @@ Gmail (simplest, no DNS work) or any transactional provider.
 
 ### Other providers
 
+### Resend — preferred configuration
+
+Resend also offers an HTTPS API backend (`EMAIL_BACKEND=resend`) that does not
+need SMTP ports. Set `RESEND_API_KEY` (backend-only secret) and `EMAIL_FROM` to
+a sender on a domain verified in Resend. The backend posts to
+`https://api.resend.com/emails` with plain-text and HTML bodies and reuses
+`EMAIL_FROM_NAME` and `EMAIL_TIMEOUT_SECONDS`. Production refuses to boot when
+`EMAIL_BACKEND=resend` is missing `RESEND_API_KEY` or `EMAIL_FROM`.
+
 | Provider | Host | Port | Username | Password |
 |---|---|---|---|---|
-| Resend | `smtp.resend.com` | 587 | `resend` | API key |
+| Resend (SMTP fallback) | `smtp.resend.com` | 587 | `resend` | API key |
 | SendGrid | `smtp.sendgrid.net` | 587 | `apikey` | API key |
 | Amazon SES | `email-smtp.<region>.amazonaws.com` | 587 | SES SMTP user | SES SMTP password |
 

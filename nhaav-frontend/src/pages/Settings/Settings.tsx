@@ -18,6 +18,7 @@ export const Settings: React.FC = () => {
   });
 
   const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const handleToggle = (key: keyof typeof preferences) => {
     setPreferences(prev => ({ ...prev, [key]: !prev[key] }));
@@ -25,10 +26,18 @@ export const Settings: React.FC = () => {
 
   const handleSave = () => {
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
-      alert('Settings saved successfully.');
-    }, 800);
+    // There is no server-side preferences endpoint yet. Store the display
+    // choices on this device and say so plainly instead of claiming they were
+    // saved to the account.
+    try {
+      window.localStorage.setItem('nhaav_local_preferences', JSON.stringify(preferences));
+    } catch {
+      // Storage can be unavailable (private mode); the form still works.
+    }
+    setSaving(false);
+    setNotice(
+      'Display preferences saved on this device. Currency, language and notification switches are not yet connected to the server.'
+    );
   };
 
   return (
@@ -62,6 +71,12 @@ export const Settings: React.FC = () => {
           <p style={{ color: C.slate, margin: 0, fontSize: '1rem' }}>Manage your account preferences and system configurations.</p>
         </div>
 
+        {notice && (
+          <p role="status" style={{ margin: '0 0 2rem', padding: '0.85rem 1rem', borderRadius: 10, border: `1px solid ${C.cyan}40`, background: C.bgLow, color: C.text, fontSize: '0.85rem', lineHeight: 1.5 }}>
+            {notice}
+          </p>
+        )}
+
         {/* ── PASSWORD & SECURITY SECTION ── */}
         <section style={{ marginBottom: '3rem' }}>
           <h2 style={{ fontFamily: fonts.manrope, fontSize: '1.25rem', fontWeight: 700, margin: '0 0 1.5rem',            color: C.title, borderBottom: `1px solid ${C.border}`, paddingBottom: '0.75rem' }}>
@@ -75,7 +90,7 @@ export const Settings: React.FC = () => {
                 <h4 style={{ margin: '0 0 4px', fontSize: '1rem', color: C.title, fontWeight: 600 }}>Change Password</h4>
                 <p style={{ margin: 0, fontSize: '0.875rem', color: C.slate }}>Update your account password regularly to keep your account secure.</p>
               </div>
-              <button onClick={() => alert('Change Password flow triggered')} style={{ padding: '0.5rem 1.25rem', borderRadius: 8, background: C.bgCardH, color: C.cyan, fontSize: '0.875rem', fontWeight: 600, border: `1px solid ${C.cyan}40`, cursor: 'pointer' }}>
+              <button onClick={() => navigate('/forgot-password')} style={{ padding: '0.5rem 1.25rem', borderRadius: 8, background: C.bgCardH, color: C.cyan, fontSize: '0.875rem', fontWeight: 600, border: `1px solid ${C.cyan}40`, cursor: 'pointer' }}>
                 Change Password
               </button>
             </div>
@@ -88,11 +103,9 @@ export const Settings: React.FC = () => {
                 <h4 style={{ margin: '0 0 4px', fontSize: '1rem', color: C.title, fontWeight: 600 }}>Two-Factor Authentication (2FA)</h4>
                 <p style={{ margin: 0, fontSize: '0.875rem', color: C.slate }}>Add an extra layer of security to your account.</p>
               </div>
-              <div 
-                onClick={() => alert('2FA Setup triggered')}
-                style={{ width: 44, height: 24, background: C.bgCardH, borderRadius: 12, position: 'relative', cursor: 'pointer', transition: 'background 0.2s' }}>
-                <div style={{ width: 20, height: 20, background: C.onBrand, borderRadius: '50%', position: 'absolute', top: 2, left: 2, transition: 'left 0.2s' }} />
-              </div>
+              <span title="Two-factor authentication is not available yet" style={{ fontSize: '0.75rem', fontWeight: 600, color: C.slate }}>
+                Not available yet
+              </span>
             </div>
 
             <div style={{ height: 1, background: C.border }} />
@@ -103,9 +116,9 @@ export const Settings: React.FC = () => {
                 <h4 style={{ margin: '0 0 4px', fontSize: '1rem', color: C.title, fontWeight: 600 }}>Active Sessions</h4>
                 <p style={{ margin: 0, fontSize: '0.875rem', color: C.slate }}>Manage and log out of devices currently logged in to your account.</p>
               </div>
-              <button onClick={() => alert('View Active Sessions')} style={{ background: 'none', border: 'none', color: C.cyan, fontSize: '0.875rem', fontWeight: 600, cursor: 'pointer' }}>
-                Manage Sessions
-              </button>
+              <span title="Session management is not available yet" style={{ fontSize: '0.75rem', fontWeight: 600, color: C.slate }}>
+                Not available yet
+              </span>
             </div>
 
           </div>
@@ -223,9 +236,9 @@ export const Settings: React.FC = () => {
               <h4 style={{ margin: '0 0 4px', fontSize: '1rem', color: C.white, fontWeight: 600 }}>Deactivate Account</h4>
               <p style={{ margin: 0, fontSize: '0.875rem', color: C.slate }}>Temporarily disable your profile and listings.</p>
             </div>
-            <button style={{ padding: '0.5rem 1.25rem', borderRadius: 8, background: 'transparent', color: C.error, fontSize: '0.875rem', fontWeight: 700, border: `1px solid rgba(220,38,38,0.5)`, cursor: 'pointer' }}>
-              Deactivate
-            </button>
+            <span title="Account deactivation is not available yet" style={{ fontSize: '0.75rem', fontWeight: 600, color: C.slate }}>
+              Not available yet
+            </span>
           </div>
         </section>
 

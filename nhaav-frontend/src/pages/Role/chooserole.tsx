@@ -178,7 +178,7 @@ const RoleSelectionPage: React.FC = () => {
             </div>
 
             {/* cards grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '2rem', marginTop: '2rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: '2rem', marginTop: '2rem' }}>
               <RoleCard
                 icon="anchor"
                 iconColor={rt.clientIconColor}

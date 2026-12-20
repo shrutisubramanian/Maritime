@@ -25,6 +25,8 @@ psycopg[binary]>=3.1.0
 
 python-docx>=1.1.0
 pytest>=7.4.0
+# HTTPS client used by the Resend email backend (EMAIL_BACKEND=resend).
+httpx>=0.28.1
 
 # Object storage for uploaded files (STORAGE_BACKEND=s3). Imported lazily, so
 # a local-only deployment does not need it at runtime, but the production

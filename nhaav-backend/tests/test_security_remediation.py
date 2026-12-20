@@ -280,9 +280,13 @@ class TestM2EnvironmentFailClosed:
                 "S3_BUCKET",
                 "S3_ACCESS_KEY_ID",
                 "S3_SECRET_ACCESS_KEY",
+                "COOKIE_SECURE",
+                "FRONTEND_URL",
             )
         }
         os.environ.update(
+            COOKIE_SECURE="true",
+            FRONTEND_URL="https://app.example.com",
             EMAIL_BACKEND="smtp",
             EMAIL_HOST="smtp.example.com",
             EMAIL_HOST_USER="no-reply@example.com",
@@ -638,6 +642,8 @@ class TestM4NoStartupCreateAll:
                 EMAIL_HOST_PASSWORD="test-smtp-password",
                 EMAIL_FROM="no-reply@example.com",
                 # ...and a storage backend (another production fail-fast).
+                COOKIE_SECURE="true",
+                FRONTEND_URL="https://app.example.com",
                 STORAGE_BACKEND="s3",
                 S3_BUCKET="nhaav-test",
                 S3_ACCESS_KEY_ID="test-key",
@@ -680,6 +686,8 @@ class TestM4NoStartupCreateAll:
                 EMAIL_HOST_USER="no-reply@example.com",
                 EMAIL_HOST_PASSWORD="test-smtp-password",
                 EMAIL_FROM="no-reply@example.com",
+                COOKIE_SECURE="true",
+                FRONTEND_URL="https://app.example.com",
                 STORAGE_BACKEND="s3",
                 S3_BUCKET="nhaav-test",
                 S3_ACCESS_KEY_ID="test-key",

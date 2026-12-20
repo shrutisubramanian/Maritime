@@ -42,7 +42,10 @@ def main() -> int:
     print("=" * 44)
 
     try:
-        from app.config import Settings  # imported late: the fail-fast is the test
+        from app.config import (  # imported late: the fail-fast is the test
+            Settings,
+            validate_production_frontend_url,
+        )
 
         settings = Settings()
     except Exception as exc:  # noqa: BLE001 - the message is the report
@@ -110,6 +113,18 @@ def main() -> int:
                 _ok(name, "set")
             else:
                 _fail(name, "missing")
+    elif settings.EMAIL_BACKEND == "resend":
+        _ok("EMAIL_BACKEND", "resend")
+        for name, value in (
+            ("RESEND_API_KEY", settings.RESEND_API_KEY),
+            ("EMAIL_FROM", settings.EMAIL_FROM),
+        ):
+            if value:
+                _ok(name, "set")
+            else:
+                _fail(name, "missing")
+        _ok("EMAIL_FROM_NAME", settings.EMAIL_FROM_NAME or "(default)")
+        _ok("EMAIL_TIMEOUT_SECONDS", str(settings.EMAIL_TIMEOUT_SECONDS))
     else:
         _fail("EMAIL_BACKEND", f"{settings.EMAIL_BACKEND!r} - verification mail would be logged, not sent")
 
@@ -131,10 +146,12 @@ def main() -> int:
         _ok("CORS_ORIGINS", ", ".join(origins))
 
     frontend = settings.FRONTEND_URL or ""
-    if frontend.startswith("https://"):
-        _ok("FRONTEND_URL", frontend)
+    try:
+        validate_production_frontend_url(frontend)
+    except ValueError as exc:
+        _fail("FRONTEND_URL", str(exc))
     else:
-        _fail("FRONTEND_URL", f"{frontend!r} is not an https origin")
+        _ok("FRONTEND_URL", frontend)
 
     if settings.TRUST_PROXY_HEADERS:
         _note(

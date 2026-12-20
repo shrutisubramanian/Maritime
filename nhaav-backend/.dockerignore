@@ -1,0 +1,52 @@
+# Keep secrets, local data and development artifacts out of the Docker context.
+# The image only copies alembic.ini, alembic/, app/ and the production lock.
+
+# Environment files (never bake secrets into an image)
+.env
+.env.*
+*.env
+
+# Local uploads, receipts and backups
+uploads/
+uploads_local_test/
+backups/
+backup/
+payment_receipts/
+receipts/
+
+# Local databases and SQL dumps
+*.db
+*.sqlite
+*.sqlite3
+*.sql
+*.sql.gz
+*.dump
+*.bak
+
+# Tests, tooling and development requirements
+tests/
+app/test_*.py
+conftest.py
+pytest.ini
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.coverage
+htmlcov/
+requirements.txt
+requirements.lock.txt
+
+# Version control, editor and OS metadata
+.git/
+.gitignore
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Node artifacts (not part of the backend runtime)
+node_modules/

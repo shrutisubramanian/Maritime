@@ -49,6 +49,7 @@ export const Register: React.FC = () => {
   const [agreedToTerms,   setAgreedToTerms]   = useState(false);
   const [isLoading,       setIsLoading]       = useState(false);
   const [errorMessage,    setErrorMessage]    = useState('');
+  const [recoveryEmail,   setRecoveryEmail]   = useState('');
   const [designation,     setDesignation]     = useState('');
   const [otherDesignation,setOtherDesignation]= useState('');
   const [designationFocused, setDesignationFocused] = useState(false);
@@ -86,7 +87,7 @@ export const Register: React.FC = () => {
     const passwordError = passwordPolicyError(password);
     if (passwordError) { setErrorMessage(passwordError); return; }
     if (password !== confirmPassword) { setErrorMessage('Passwords do not match.'); return; }
-    if (!agreedToTerms) { setErrorMessage('Please agree to the Terms of Service and Data Protection Policy.'); return; }
+    if (!agreedToTerms) { setErrorMessage('Please agree to the Terms and Conditions and the Personal Data and Privacy section.'); return; }
 
     let finalDesignation = designation;
     if (isClient) {
@@ -105,6 +106,7 @@ export const Register: React.FC = () => {
 
     setIsLoading(true);
     setErrorMessage('');
+    setRecoveryEmail('');
     try {
       await register({
         full_name: fullName,
@@ -122,6 +124,14 @@ export const Register: React.FC = () => {
       );
     } catch (err: any) {
       setErrorMessage(formatAuthError(err, 'Registration failed. Please try again.'));
+      // 503 means the account WAS created but the verification email could
+      // not be sent. Offer a direct, pre-filled way to request a new link
+      // instead of asking the user to register again (which would fail as an
+      // existing account). Anti-enumeration is unchanged: this is the
+      // authenticated-free resend endpoint used only after this attempt.
+      if (err?.response?.status === 503) {
+        setRecoveryEmail(email.trim());
+      }
     } finally {
       setIsLoading(false);
     }
@@ -190,8 +200,21 @@ export const Register: React.FC = () => {
 
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
             {errorMessage && (
-              <div style={{ padding: '0.75rem', borderRadius: 8, background: 'rgba(220,38,38,0.22)', border: '1px solid rgba(255, 243, 109,0.35)', color: CARD_TEXT, fontSize: '0.75rem', fontWeight: 600, textAlign: 'center' }}>
-                {errorMessage}
+              <div role="alert" style={{ padding: '0.75rem', borderRadius: 8, background: 'rgba(220,38,38,0.22)', border: '1px solid rgba(255, 243, 109,0.35)', color: CARD_TEXT, fontSize: '0.75rem', fontWeight: 600, textAlign: 'center' }}>
+                <div>{errorMessage}</div>
+                {recoveryEmail && (
+                  <div style={{ marginTop: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.6rem', alignItems: 'center' }}>
+                    <span style={{ fontWeight: 400, lineHeight: 1.6 }}>
+                      Your account exists. Request a new verification link instead of registering again:
+                    </span>
+                    <Link
+                      to={`/resend-verification?email=${encodeURIComponent(recoveryEmail)}`}
+                      style={{ color: CARD_BG, background: CARD_TEXT, padding: '0.55rem 1rem', borderRadius: 8, fontWeight: 700, textDecoration: 'none' }}
+                    >
+                      Resend verification email
+                    </Link>
+                  </div>
+                )}
               </div>
             )}
 
@@ -341,10 +364,10 @@ export const Register: React.FC = () => {
               />
               <label htmlFor="terms" style={{ fontFamily: "'Inter', sans-serif", fontSize: '0.75rem', color: CARD_TEXT, lineHeight: 1.6, cursor: 'pointer' }}>
                 I agree to the{' '}
-                <a href="#" style={{ color: CARD_TEXT, textDecoration: 'underline' }} onMouseEnter={e => (e.currentTarget.style.textDecoration='underline')} onMouseLeave={e => (e.currentTarget.style.textDecoration='underline')}>Terms of Service</a>
-                {' '}and{' '}
-                <a href="#" style={{ color: CARD_TEXT, textDecoration: 'underline' }} onMouseEnter={e => (e.currentTarget.style.textDecoration='underline')} onMouseLeave={e => (e.currentTarget.style.textDecoration='underline')}>Data Protection Policy</a>
-                {' '}for maritime infrastructure operations.
+                <Link to="/terms" style={{ color: CARD_TEXT, textDecoration: 'underline' }}>Terms and Conditions</Link>
+                {' '}and the{' '}
+                <Link to="/terms#personal-data-and-privacy" style={{ color: CARD_TEXT, textDecoration: 'underline' }}>Personal Data and Privacy</Link>
+                {' '}section.
               </label>
             </div>
 
@@ -398,6 +421,8 @@ export const Register: React.FC = () => {
           <img
             alt="Maritime vessel"
             src={shipOcean}
+            loading="lazy"
+            decoding="async"
             style={{ width: '100%', height: '100%', objectFit: 'cover', filter: 'grayscale(100%)', mixBlendMode: 'multiply' }}
           />
         </div>

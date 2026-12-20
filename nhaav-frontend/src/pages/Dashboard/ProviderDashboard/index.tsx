@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../../hooks/useAuth';
 import { ConfirmationModal } from '../../../components/ConfirmationModal';
 import NhaavAccessCard from '../../../components/NhaavAccessCard';
-import { showComingSoon } from '../../../utils/comingSoon';
 import { ProviderSidebar } from '../../../components/ProviderSidebar';
 import { servicesApi, ServiceListing, ProviderDashboardCounts } from '../../../services/servicesApi';
 import { requestsService } from '../../../services/requests';
@@ -31,8 +30,6 @@ const NAV_SYS=[
   {icon:'settings',label:'Settings',path:'/settings'},
 ];
 
-const CHART_BARS=[30,45,40,60,55,75,85,70,80,95,85,78];
-const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
 export const ProviderDashboard:React.FC=()=>{
   const navigate=useNavigate();
@@ -53,6 +50,7 @@ export const ProviderDashboard:React.FC=()=>{
     {icon:'archive',label:'Archived',val:String(counts?.archived_listings ?? 0),sub:'No longer listed',subColor:C.muted},
   ];
   const OPPS=openRequests.slice(0,5).map(r=>({
+    id:r.id,
     title:r.title,
     sub:r.service_type,
     port:r.port,
@@ -63,6 +61,7 @@ export const ProviderDashboard:React.FC=()=>{
     budget:'Quote-based',
   }));
   const SERVICES=myServices.slice(0,3).map(s=>({
+    id:s.id,
     icon:s.status==='approved'?'check_circle':'pending',
     iconColor:s.status==='approved'?C.cyan:C.muted,
     border:s.status==='approved'?C.cyan:C.muted,
@@ -81,7 +80,7 @@ export const ProviderDashboard:React.FC=()=>{
   }));
   
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const [serviceToDelete, setServiceToDelete] = useState<string | null>(null);
+  const [serviceToDelete, setServiceToDelete] = useState<{ id: string; name: string } | null>(null);
 
   const [subModalOpen, setSubModalOpen] = useState(false);
 
@@ -123,11 +122,23 @@ export const ProviderDashboard:React.FC=()=>{
   const activeCount = counts?.active_listings ?? 0;
   const purchasedSlots = myServices.length;
   const availableSlots = counts ? counts.pending_listings + counts.draft_listings : 0;
-  const handlePurchaseSlot = () => showComingSoon();
+  const handlePurchaseSlot = () => {
+    setSubModalOpen(false);
+    navigate('/payments');
+  };
 
-  const handleDeleteService = () => {
+  const handleDeleteService = async () => {
+    if (!serviceToDelete) return;
     setDeleteModalOpen(false);
-    navigate('/success', { state: { type: 'default', title: 'Service Deleted', subtitle: 'The service has been removed from the marketplace.', actionText: 'Back to Dashboard', actionPath: '/dashboard' }});
+    try {
+      // Real DELETE /services/{id}; only report success after the API accepts it.
+      await servicesApi.deleteService(serviceToDelete.id);
+      servicesApi.getDashboard().then(setCounts).catch(() => {});
+      servicesApi.getMyServices().then(list => setMyServices(Array.isArray(list) ? list : [])).catch(() => {});
+      navigate('/success', { state: { type: 'default', title: 'Service Deleted', subtitle: 'The service has been removed from the marketplace.', actionText: 'Back to Dashboard', actionPath: '/provider-dashboard' }});
+    } catch {
+      alert('Could not delete the service. Please try again.');
+    }
   };
 
   const navLink=(item:{icon:string;label:string;path:string;active?:boolean})=>(
@@ -153,7 +164,7 @@ export const ProviderDashboard:React.FC=()=>{
           <div style={{display:'flex',alignItems:'center',gap:'1.5rem'}}>
             <div className="role-header-search" style={{position:'relative'}}>
               <span className="material-symbols-outlined" style={{position:'absolute',left:10,top:'50%',transform:'translateY(-50%)',fontSize:'1rem',color:C.muted,pointerEvents:'none'}}>search</span>
-              <input type="text" placeholder="Search procurement..." style={{background:C.bgLowest,border:'none',borderBottom:`2px solid rgba(0,0,0,0.2)`,borderRadius:'8px 8px 0 0',padding:'8px 14px 8px 34px',fontSize:'0.875rem',color:C.text,fontFamily:I,outline:'none',width:280,transition:'border-color 0.2s'}} onFocus={e=>(e.currentTarget.style.borderBottomColor=C.cyan)} onBlur={e=>(e.currentTarget.style.borderBottomColor='rgba(0,0,0,0.2)')}/>
+              <input type="text" placeholder="Search procurement..." style={{background:C.bgLowest,border:'none',borderBottom:`2px solid rgba(0,0,0,0.2)`,borderRadius:'8px 8px 0 0',padding:'8px 14px 8px 34px',fontSize:'0.875rem',color:C.text,fontFamily:I,outline:'none',width:'min(280px, 100%)',transition:'border-color 0.2s'}} onFocus={e=>(e.currentTarget.style.borderBottomColor=C.cyan)} onBlur={e=>(e.currentTarget.style.borderBottomColor='rgba(0,0,0,0.2)')}/>
             </div>
           </div>
           <div style={{display:'flex',alignItems:'center',gap:'1rem'}}>
@@ -237,7 +248,7 @@ export const ProviderDashboard:React.FC=()=>{
                         </td>
                         <td style={{padding:'1.25rem 1.5rem',fontSize:'0.875rem',fontFamily:M,fontWeight:600,color:C.text}}>{o.budget}</td>
                         <td style={{padding:'1.25rem 1.5rem',textAlign:'right'}}>
-                          <button style={{color:C.cyan,fontSize:'0.75rem',fontWeight:700,background:'none',border:'none',cursor:'pointer',padding:'6px 12px',borderRadius:8,transition:'background 0.2s'}} onMouseEnter={e=>(e.currentTarget.style.background='rgba(76,157,176,0.1)')} onMouseLeave={e=>(e.currentTarget.style.background='none')}>Submit Quote</button>
+                          <button onClick={() => navigate(`/submit-quotation?requestId=${encodeURIComponent(o.id)}`)} style={{color:C.cyan,fontSize:'0.75rem',fontWeight:700,background:'none',border:'none',cursor:'pointer',padding:'6px 12px',borderRadius:8,transition:'background 0.2s'}} onMouseEnter={e=>(e.currentTarget.style.background='rgba(76,157,176,0.1)')} onMouseLeave={e=>(e.currentTarget.style.background='none')}>Submit Quote</button>
                         </td>
                       </tr>
                     ))}
@@ -306,39 +317,21 @@ export const ProviderDashboard:React.FC=()=>{
                 </div>
               </div>
 
-              {/* Market Recommendation */}
+              {/* Market insights: no live demand analytics exist yet. */}
               <div style={{...glass,padding:'1.5rem',borderRadius:16,border:`1px solid rgba(76,157,176,0.2)`,background:'var(--color-surface)',...glow}}>
                 <div style={{display:'flex',alignItems:'center',gap:'0.75rem',marginBottom:'1.5rem'}}>
                   <span className="material-symbols-outlined" style={{color:C.cyan,fontVariationSettings:"'FILL' 1"}}>bolt</span>
-                  <h3 style={{fontFamily:M,fontWeight:700,fontSize:'1rem',color:C.text,margin:0}}>Market Recommendation</h3>
+                  <h3 style={{fontFamily:M,fontWeight:700,fontSize:'1rem',color:C.text,margin:0}}>Market Insights</h3>
                 </div>
-                <p style={{color:C.muted,fontSize:'0.875rem',lineHeight:1.6,marginBottom:'1.5rem'}}>"Electrical Repair demand increased by <span style={{color:C.cyan,fontWeight:700}}>24%</span> in Singapore this week. Recommended: Expand availability to Port Klang to capture overflow traffic."</p>
-                <button onClick={showComingSoon} style={{width:'100%',padding:'0.75rem',background:'rgba(76,157,176,0.1)',color:C.cyan,border:'none',borderRadius:12,fontWeight:700,fontSize:'0.875rem',cursor:'pointer',transition:'background 0.2s'}} onMouseEnter={e=>(e.currentTarget.style.background='rgba(76,157,176,0.2)')} onMouseLeave={e=>(e.currentTarget.style.background='rgba(76,157,176,0.1)')}>Apply Market Insights</button>
+                <p style={{color:C.muted,fontSize:'0.875rem',lineHeight:1.6,marginBottom:'1.5rem'}}>Market demand insights are not available yet. Your real listing and quotation activity is shown on this dashboard.</p>
+                <button onClick={() => navigate('/provider/services')} style={{width:'100%',padding:'0.75rem',background:'rgba(76,157,176,0.1)',color:C.cyan,border:'none',borderRadius:12,fontWeight:700,fontSize:'0.875rem',cursor:'pointer',transition:'background 0.2s'}} onMouseEnter={e=>(e.currentTarget.style.background='rgba(76,157,176,0.2)')} onMouseLeave={e=>(e.currentTarget.style.background='rgba(76,157,176,0.1)')}>Manage Services</button>
               </div>
 
-              {/* Verification Status */}
+              {/* Verification Status: no fabricated completion percentages. */}
               <div style={{...glass,padding:'1.5rem',borderRadius:16}}>
-                <h3 style={{fontFamily:M,fontWeight:700,fontSize:'1rem',color:C.text,margin:'0 0 1.5rem'}}>Verification Status</h3>
-                <div style={{display:'flex',flexDirection:'column',gap:'1.5rem'}}>
-                  {[{label:'Company Verified',pct:'100%',w:'100%',color:C.cyan},{label:'Profile Completion',pct:'92%',w:'92%',color:C.secondary}].map(v=>(
-                    <div key={v.label}>
-                      <div style={{display:'flex',justifyContent:'space-between',fontSize:'0.65rem',fontWeight:700,marginBottom:'0.5rem'}}>
-                        <span style={{textTransform:'uppercase'}}>{v.label}</span>
-                        <span style={{color:v.color}}>{v.pct}</span>
-                      </div>
-                      <div style={{width:'100%',height:6,background:C.bgHigh,borderRadius:999,overflow:'hidden'}}>
-                        <div style={{width:v.w,height:'100%',background:v.color,borderRadius:999}}/>
-                      </div>
-                    </div>
-                  ))}
-                  <div style={{display:'flex',alignItems:'center',gap:'0.75rem',padding:'0.75rem',background:C.bgLowest,borderRadius:10}}>
-                    <span className="material-symbols-outlined" style={{color:C.error}}>warning</span>
-                    <div>
-                      <p style={{fontSize:'0.75rem',fontWeight:700,color:C.text,margin:0}}>ISO Certificates</p>
-                      <p style={{fontSize:'0.65rem',color:C.muted,margin:0}}>Pending renewal in 12 days</p>
-                    </div>
-                  </div>
-                </div>
+                <h3 style={{fontFamily:M,fontWeight:700,fontSize:'1rem',color:C.text,margin:'0 0 1rem'}}>Verification Status</h3>
+                <p style={{color:C.muted,fontSize:'0.8rem',lineHeight:1.6,marginBottom:'1rem'}}>Verification follows Nhaav&apos;s review of the documents you submit. Open Documents &amp; Verification to see the status of each file.</p>
+                <button onClick={() => navigate('/verification')} style={{width:'100%',padding:'0.75rem',background:'rgba(76,157,176,0.1)',color:C.cyan,border:'none',borderRadius:12,fontWeight:700,fontSize:'0.875rem',cursor:'pointer'}}>View Documents</button>
               </div>
             </div>
           </div>
@@ -373,7 +366,7 @@ export const ProviderDashboard:React.FC=()=>{
                     </div>
                     <button onClick={(e) => {
                       e.stopPropagation();
-                      setServiceToDelete(s.name);
+                      setServiceToDelete({ id: s.id, name: s.name });
                       setDeleteModalOpen(true);
                     }} style={{background:'none', border:'none', color:C.error, cursor:'pointer', padding: '0.25rem', borderRadius: '4px', transition: 'background 0.2s'}} onMouseEnter={e=>(e.currentTarget.style.background='rgba(220,38,38,0.1)')} onMouseLeave={e=>(e.currentTarget.style.background='none')}>
                       <span className="material-symbols-outlined" style={{fontSize: '1.25rem'}}>delete</span>
@@ -387,26 +380,8 @@ export const ProviderDashboard:React.FC=()=>{
           {/* ANALYTICS */}
           <div className="mobile-grid-collapse" style={{display:'grid',gridTemplateColumns:'2fr 1fr',gap:'2rem',marginBottom:'2.5rem'}}>
             <div style={{...glass,padding:'2rem',borderRadius:16}}>
-              <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:'2.5rem'}}>
-                <div>
-                  <h3 style={{fontFamily:M,fontWeight:700,fontSize:'1.1rem',color:C.text,margin:'0 0 4px'}}>Revenue Analytics</h3>
-                  <p style={{fontSize:'0.65rem',color:C.muted,margin:0}}>Annual trend for 2026 (USD)</p>
-                </div>
-                <select style={{background:C.bgHigh,border:'none',fontSize:'0.65rem',fontWeight:700,borderRadius:8,padding:'6px 12px',color:C.text,outline:'none'}}>
-                  <option>Last 12 Months</option><option>Year to Date</option>
-                </select>
-              </div>
-              <div style={{height:240,position:'relative'}}>
-                <div style={{position:'absolute',inset:0,display:'flex',alignItems:'flex-end',gap:6,padding:'0 1rem'}}>
-                  {CHART_BARS.map((h,i)=>(
-                    <div key={i} style={{flex:1,background:i===9?`rgba(76,157,176,0.6)`:'rgba(76,157,176,0.2)',height:`${h}%`,borderRadius:'4px 4px 0 0',borderTop:i===9||i===6?`2px solid ${C.cyan}`:'none',transition:'background 0.2s',cursor:'default'}} onMouseEnter={e=>(e.currentTarget.style.background=`rgba(76,157,176,0.5)`)} onMouseLeave={e=>(e.currentTarget.style.background=i===9?'rgba(76,157,176,0.6)':'rgba(76,157,176,0.2)')}/>
-                  ))}
-                </div>
-                <div style={{position:'absolute',bottom:0,left:0,right:0,height:1,background:'rgba(0,0,0,0.3)'}}/>
-              </div>
-              <div style={{display:'flex',justifyContent:'space-between',marginTop:'1rem',fontSize:'0.6rem',color:C.muted,fontWeight:700,textTransform:'uppercase',letterSpacing:'0.1em'}}>
-                {MONTHS.map(m=><span key={m}>{m}</span>)}
-              </div>
+              <h3 style={{fontFamily:M,fontWeight:700,fontSize:'1.1rem',color:C.text,margin:'0 0 4px'}}>Revenue Analytics</h3>
+              <p style={{fontSize:'0.8rem',color:C.muted,margin:'0.75rem 0 0',lineHeight:1.6}}>Revenue analytics are not available yet. Completed-job and payment figures will appear here when live reporting is connected.</p>
             </div>
             <div style={{...glass,padding:'2rem',borderRadius:16}}>
               <h3 style={{fontFamily:M,fontWeight:700,fontSize:'1.1rem',color:C.text,margin:'0 0 2rem'}}>Business Metrics</h3>
@@ -480,15 +455,11 @@ export const ProviderDashboard:React.FC=()=>{
 
         {/* FLOATING BAR */}
         <div style={{position:'fixed',bottom:32,left:'calc(50% + 144px)',transform:'translateX(-50%)',display:'flex',alignItems:'center',gap:'0.5rem',padding:'0.5rem',...glass,borderRadius:16,zIndex:40,...glow}}>
-          {[{icon:'support_agent',label:'Help Center'},{icon:'description',label:'Service Guide'}].map(b=>(
-            <React.Fragment key={b.label}>
-              <button onClick={showComingSoon} style={{display:'flex',alignItems:'center',gap:'0.5rem',padding:'6px 14px',background:'none',border:'none',cursor:'pointer',fontSize:'0.75rem',fontWeight:700,color:C.text,borderRadius:10,transition:'background 0.2s'}} onMouseEnter={e=>(e.currentTarget.style.background=C.bgBright)} onMouseLeave={e=>(e.currentTarget.style.background='none')}>
-                <span className="material-symbols-outlined" style={{fontSize:'1rem'}}>{b.icon}</span>{b.label}
-              </button>
-              <div style={{width:1,height:24,background:'rgba(0,0,0,0.3)'}}/>
-            </React.Fragment>
-          ))}
-          <button onClick={showComingSoon} style={{display:'flex',alignItems:'center',gap:'0.5rem',padding:'6px 14px',background:C.cyan,color:'#003543',border:'none',cursor:'pointer',fontSize:'0.75rem',fontWeight:700,borderRadius:10,transition:'transform 0.2s'}} onMouseEnter={e=>(e.currentTarget.style.transform='scale(1.05)')} onMouseLeave={e=>(e.currentTarget.style.transform='none')}>
+          <button onClick={() => navigate('/contact')} style={{display:'flex',alignItems:'center',gap:'0.5rem',padding:'6px 14px',background:'none',border:'none',cursor:'pointer',fontSize:'0.75rem',fontWeight:700,color:C.text,borderRadius:10,transition:'background 0.2s'}} onMouseEnter={e=>(e.currentTarget.style.background=C.bgBright)} onMouseLeave={e=>(e.currentTarget.style.background='none')}>
+            <span className="material-symbols-outlined" style={{fontSize:'1rem'}}>support_agent</span>Help Center
+          </button>
+          <div style={{width:1,height:24,background:'rgba(0,0,0,0.3)'}}/>
+          <button onClick={() => navigate('/payments')} style={{display:'flex',alignItems:'center',gap:'0.5rem',padding:'6px 14px',background:C.cyan,color:'#003543',border:'none',cursor:'pointer',fontSize:'0.75rem',fontWeight:700,borderRadius:10,transition:'transform 0.2s'}} onMouseEnter={e=>(e.currentTarget.style.transform='scale(1.05)')} onMouseLeave={e=>(e.currentTarget.style.transform='none')}>
             <span className="material-symbols-outlined" style={{fontSize:'1rem'}}>rocket_launch</span>Upgrade Plan
           </button>
         </div>
@@ -575,7 +546,7 @@ export const ProviderDashboard:React.FC=()=>{
       <ConfirmationModal
         isOpen={deleteModalOpen}
         title="Delete Service"
-        message={`Are you sure you want to delete "${serviceToDelete}"? It will be removed from the marketplace and clients will no longer be able to request it. This action cannot be undone.`}
+        message={`Are you sure you want to delete "${serviceToDelete?.name ?? ''}"? It will be removed from the marketplace and clients will no longer be able to request it. This action cannot be undone.`}
         confirmText="Delete Service"
         isDestructive={true}
         onConfirm={handleDeleteService}

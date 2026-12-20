@@ -308,9 +308,13 @@ export const CompanyProfile: React.FC = () => {
       {/* TOP NAV */}
       <header className="role-header" style={{ position: 'fixed', top: 0, left: 'var(--sidebar-width, 256px)', right: 0, height: 64, zIndex: 40, background: 'var(--bg-glass)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingLeft: 'var(--header-padding-left, 4.5rem)', paddingRight: '2rem', transition: 'left 0.25s cubic-bezier(0.4, 0, 0.2, 1), padding-left 0.25s cubic-bezier(0.4, 0, 0.2, 1)' }}>
         <div className="role-header-status" style={{ display: 'flex', gap: '1.5rem' }}>
-          {['Fleet','Logistics','Analytics'].map(l => (
-            <a key={l} href="#" style={{ fontSize: '0.875rem', fontWeight: 500, color: C.muted, textDecoration: 'none', transition: 'color 0.2s' }}
-              onMouseEnter={e => (e.currentTarget.style.color = C.text)} onMouseLeave={e => (e.currentTarget.style.color = C.muted)}>{l}</a>
+          {[
+            { label: 'Fleet', path: '/ship-owner' },
+            { label: 'Marketplace', path: '/marketplace' },
+            { label: 'Analytics', path: '/analytics' },
+          ].map(l => (
+            <a key={l.label} href={l.path} onClick={e => { e.preventDefault(); navigate(l.path); }} style={{ fontSize: '0.875rem', fontWeight: 500, color: C.muted, textDecoration: 'none', transition: 'color 0.2s' }}
+              onMouseEnter={e => (e.currentTarget.style.color = C.text)} onMouseLeave={e => (e.currentTarget.style.color = C.muted)}>{l.label}</a>
           ))}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem' }}>
@@ -320,14 +324,12 @@ export const CompanyProfile: React.FC = () => {
               onFocus={e => (e.currentTarget.style.boxShadow = `0 0 0 1px ${C.cyan}66`)} onBlur={e => (e.currentTarget.style.boxShadow = `0 0 0 1px ${C.borderV}`)} />
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-            {['help','apps'].map(icon => (
-              <button key={icon} style={{ background: 'none', border: 'none', cursor: 'pointer', color: C.muted, display: 'flex', transition: 'color 0.2s' }}
-                onMouseEnter={e => (e.currentTarget.style.color = C.text)} onMouseLeave={e => (e.currentTarget.style.color = C.muted)}>
-                <span className="material-symbols-outlined">{icon}</span>
-              </button>
-            ))}
+            <button type="button" onClick={() => navigate('/contact')} title="Contact support" aria-label="Contact support" style={{ background: 'none', border: 'none', cursor: 'pointer', color: C.muted, display: 'flex', transition: 'color 0.2s' }}
+              onMouseEnter={e => (e.currentTarget.style.color = C.text)} onMouseLeave={e => (e.currentTarget.style.color = C.muted)}>
+              <span className="material-symbols-outlined">help</span>
+            </button>
             <div className="role-header-divider" style={{ width: 1, height: 32, background: C.borderV }} />
-            <button style={{ width: 32, height: 32, borderRadius: 8, background: C.bgHigh, display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', cursor: 'pointer', color: C.primary }}>
+            <button type="button" onClick={() => navigate('/profile')} title="My profile" aria-label="My profile" style={{ width: 32, height: 32, borderRadius: 8, background: C.bgHigh, display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', cursor: 'pointer', color: C.primary }}>
               <span className="material-symbols-outlined" style={{ fontSize: '1.25rem' }}>account_circle</span>
             </button>
           </div>

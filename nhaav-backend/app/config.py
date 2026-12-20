@@ -1,5 +1,7 @@
+import ipaddress
 import logging
 import os
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
@@ -23,6 +25,86 @@ def _pick(primary: str, alias: str, default: str = "") -> str:
     if alias in os.environ:
         return os.environ[alias].strip()
     return default
+
+
+def validate_production_frontend_url(value: str) -> str:
+    """Validate ``FRONTEND_URL`` for production and return its origin.
+
+    Production links in verification and password-reset emails must point at
+    the public HTTPS frontend origin. Only an explicitly configured HTTPS
+    origin is accepted: no credentials, path, query, fragment, localhost,
+    loopback or unspecified address. A bare trailing slash is removed so the
+    composed links never contain a double slash. The error messages never echo
+    the raw value, so an accidentally embedded credential is not printed.
+    """
+    raw = (value or "").strip()
+    if not raw:
+        raise ValueError(
+            "FRONTEND_URL is required when ENVIRONMENT=production "
+            "(set it to the public HTTPS origin of the frontend, "
+            "for example https://nhaav.com)."
+        )
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in raw) or "\\" in raw:
+        raise ValueError(
+            "FRONTEND_URL must be a valid HTTPS origin without whitespace, "
+            "control characters or backslashes."
+        )
+    try:
+        parsed = urlsplit(raw)
+        parsed.port  # raises ValueError for a malformed port
+    except ValueError:
+        raise ValueError("FRONTEND_URL is not a valid URL.") from None
+
+    if parsed.scheme.lower() != "https":
+        raise ValueError(
+            "FRONTEND_URL must use https:// when ENVIRONMENT=production."
+        )
+    if not parsed.netloc or not parsed.hostname:
+        raise ValueError("FRONTEND_URL must include a host name.")
+    if (
+        parsed.username is not None
+        or parsed.password is not None
+        or "@" in parsed.netloc
+    ):
+        raise ValueError(
+            "FRONTEND_URL must not contain embedded credentials."
+        )
+    if parsed.query or "?" in raw:
+        raise ValueError("FRONTEND_URL must not contain a query string.")
+    if parsed.fragment or "#" in raw:
+        raise ValueError("FRONTEND_URL must not contain a fragment.")
+    if parsed.path not in ("", "/"):
+        raise ValueError(
+            "FRONTEND_URL must be an origin only, with no URL path."
+        )
+
+    host = parsed.hostname.lower().rstrip(".")
+    if not host or host == "localhost" or host.endswith(".localhost"):
+        raise ValueError(
+            "FRONTEND_URL must not use localhost in production."
+        )
+    if "%" in host:
+        raise ValueError("FRONTEND_URL must not contain an encoded host.")
+
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        # Reject pure numeric/dotted forms that are not valid IP addresses
+        # (for example legacy shorthand loopback spellings like 127.1).
+        if host and all(ch.isdigit() or ch == "." for ch in host):
+            raise ValueError("FRONTEND_URL is not a valid URL.") from None
+    else:
+        mapped = getattr(address, "ipv4_mapped", None)
+        if address.is_loopback or address.is_unspecified or (
+            mapped is not None and (mapped.is_loopback or mapped.is_unspecified)
+        ):
+            raise ValueError(
+                "FRONTEND_URL must not use a loopback or unspecified address "
+                "in production."
+            )
+
+    return raw.rstrip("/") if parsed.path == "/" else raw
+
 
 class Settings:
     """
@@ -390,6 +472,8 @@ class Settings:
         # SMTP_USE_TLS=true.
         #
         # EMAIL_BACKEND="smtp" performs real delivery through smtplib.
+        # EMAIL_BACKEND="resend" performs real delivery through the Resend
+        # HTTPS API using RESEND_API_KEY (backend-only secret).
         # EMAIL_BACKEND="console" logs a one-line summary instead of sending, so
         # local development and tests work end to end without SMTP credentials.
         # Development defaults to console; every other environment defaults to
@@ -407,6 +491,11 @@ class Settings:
         self.EMAIL_HOST_PASSWORD: str = _pick(
             "EMAIL_HOST_PASSWORD", "SMTP_PASSWORD"
         )
+        # SECRET for EMAIL_BACKEND=resend. Backend-only: never logged, never
+        # returned by an API, never sent to the frontend and never placed in an
+        # exception message. Read under one name only: Resend has no SMTP_*
+        # alias.
+        self.RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "").strip()
         # Sender identity. A bare address or "Display Name <addr@x>" both work.
         # Deliberately has NO default: smtp delivery refuses to start without an
         # explicit sender, because most providers reject a mismatch between the
@@ -439,6 +528,11 @@ class Settings:
                     "EMAIL_BACKEND=smtp (or SMTP_BACKEND=smtp) and configure "
                     "EMAIL_HOST/EMAIL_HOST_USER/EMAIL_HOST_PASSWORD."
                 )
+            if self.EMAIL_BACKEND not in ("smtp", "resend"):
+                raise ValueError(
+                    f"EMAIL_BACKEND={self.EMAIL_BACKEND!r} is not supported when "
+                    f"ENVIRONMENT={self.ENVIRONMENT}; expected 'smtp' or 'resend'."
+                )
             if self.EMAIL_BACKEND == "smtp":
                 missing_email = []
                 if not self.EMAIL_HOST:
@@ -459,6 +553,18 @@ class Settings:
                     raise ValueError(
                         "EMAIL_BACKEND=smtp requires "
                         + ", ".join(missing_email)
+                        + " when ENVIRONMENT=production."
+                    )
+            if self.EMAIL_BACKEND == "resend":
+                missing_resend = []
+                if not self.RESEND_API_KEY:
+                    missing_resend.append("RESEND_API_KEY")
+                if not self.EMAIL_FROM:
+                    missing_resend.append("EMAIL_FROM (SMTP_FROM_EMAIL)")
+                if missing_resend:
+                    raise ValueError(
+                        "EMAIL_BACKEND=resend requires "
+                        + ", ".join(missing_resend)
                         + " when ENVIRONMENT=production."
                     )
 
@@ -493,9 +599,26 @@ class Settings:
                     + "."
                 )
 
+        # Production cookies must never cross plain HTTP. Staging already
+        # defaults to secure cookies, but keeps its existing explicit override
+        # behaviour; local HTTP development remains allowed.
+        if self.is_production and not self.COOKIE_SECURE:
+            raise ValueError(
+                "COOKIE_SECURE must be true when ENVIRONMENT=production: "
+                "session cookies would otherwise be sent over plain HTTP."
+            )
+
         # Public frontend origin, used to build the links inside emails
-        # (verification / password reset). No trailing slash.
-        self.FRONTEND_URL: str = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+        # (verification / password reset). No trailing slash. Production must
+        # configure an explicit HTTPS origin; development keeps its default.
+        if self.is_production:
+            self.FRONTEND_URL: str = validate_production_frontend_url(
+                os.getenv("FRONTEND_URL", "")
+            )
+        else:
+            self.FRONTEND_URL: str = os.getenv(
+                "FRONTEND_URL", "http://localhost:5173"
+            ).rstrip("/")
 
         # Support tickets raised through the in-app support popup are delivered
         # here (and stored in support_tickets).

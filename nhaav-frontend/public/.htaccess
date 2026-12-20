@@ -17,6 +17,7 @@
   AddType video/webm .webm
   AddType video/ogg .ogv
   AddType image/svg+xml .svg .svgz
+  AddType image/webp .webp
 </IfModule>
 
 # Enable Byte-Range Requests for smooth video seeking & streaming

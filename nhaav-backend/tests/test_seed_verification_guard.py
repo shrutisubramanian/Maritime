@@ -73,6 +73,8 @@ PRODUCTION_ENV = {
     "S3_SECRET_ACCESS_KEY": "s",
     "GEMINI_API_KEY": "g",
     "CORS_ORIGINS": "https://app.example.com",
+    "FRONTEND_URL": "https://app.example.com",
+    "COOKIE_SECURE": "true",
     "EMAIL_BACKEND": "smtp",
     "EMAIL_HOST": "smtp.test.local",
     "EMAIL_HOST_USER": "no-reply@test.local",

@@ -315,6 +315,9 @@ def test_gmail_env_vars_configure_the_smtp_backend(monkeypatch):
     """The SMTP_* names from the brief configure a working Gmail backend."""
     _clear_email_env(monkeypatch)
     monkeypatch.setenv("ENVIRONMENT", "production")
+    # Complete production browser settings so the email checks are exercised.
+    monkeypatch.setenv("COOKIE_SECURE", "true")
+    monkeypatch.setenv("FRONTEND_URL", "https://app.example.com")
     monkeypatch.setenv("SMTP_BACKEND", "smtp")
     monkeypatch.setenv("SMTP_HOST", "smtp.gmail.com")
     monkeypatch.setenv("SMTP_PORT", "587")
@@ -357,6 +360,9 @@ def test_an_explicit_empty_value_is_not_papered_over_by_the_alias(monkeypatch):
     """
     _clear_email_env(monkeypatch)
     monkeypatch.setenv("ENVIRONMENT", "production")
+    # Complete production browser settings so the email checks are exercised.
+    monkeypatch.setenv("COOKIE_SECURE", "true")
+    monkeypatch.setenv("FRONTEND_URL", "https://app.example.com")
     monkeypatch.setenv("SMTP_BACKEND", "smtp")
     monkeypatch.setenv("SMTP_HOST", "smtp.gmail.com")
     monkeypatch.setenv("EMAIL_HOST", "")

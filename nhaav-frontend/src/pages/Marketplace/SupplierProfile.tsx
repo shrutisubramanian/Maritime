@@ -227,7 +227,7 @@ export const SupplierProfile: React.FC = () => {
           {listings.length === 0 ? (
             <p style={{ color: C.muted, background: C.bgLow, padding: '1.5rem', borderRadius: 12 }}>This supplier has no approved listings yet.</p>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(280px, 100%), 1fr))', gap: '1rem' }}>
               {listings.map(l => (
                 <button key={l.id} onClick={() => navigate(`/supplies/${l.id}`)}
                   style={{ textAlign: 'left', background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 14, padding: '1.25rem', cursor: 'pointer', color: C.text, fontFamily: I }}>
