@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db
 from app.middleware.auth_guard import get_current_user, get_current_client, get_optional_user
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.models.request import UrgencyLevel, RequestStatus, RequestType
 from app.schemas.request import (
     ServiceRequestCreate,
@@ -80,18 +80,33 @@ def get_all_requests(
     # parameter to enumerate a client's request history.
     effective_client_id = None
     if can_view_private and client_id is not None:
-        if current_user.role.value == "admin" or (
-            current_user.role.value == "client" and client_id == current_user.id
+        if current_user.role == UserRole.admin or (
+            current_user.role == UserRole.client and client_id == current_user.id
         ):
             effective_client_id = client_id
+
+    # Owner/admin scopes see the full record for every status. Every other
+    # caller (including an authenticated but unrelated marketplace
+    # participant) gets the public discovery projection and only requests that
+    # are still accepting quotations.
+    is_owner_scope = False
+    if can_view_private:
+        if current_user.role == UserRole.admin:
+            is_owner_scope = True
+        elif (
+            current_user.role == UserRole.client
+            and client_id is not None
+            and client_id == current_user.id
+        ):
+            is_owner_scope = True
 
     requests, total, page, pages = ServiceRequestService.get_all_requests(
         db=db, page=page, limit=limit, port=port, service_type=service_type,
         urgency=urgency, status_req=status_req, client_id=effective_client_id,
         service_group=service_group, request_type=request_type,
-        public_only=not can_view_private,
+        public_only=not is_owner_scope,
     )
-    if can_view_private:
+    if is_owner_scope:
         data = [ServiceRequestResponse.model_validate(item) for item in requests]
     else:
         data = [PublicServiceRequestResponse.model_validate(item) for item in requests]
@@ -118,19 +133,17 @@ def get_request(
     """
     request_obj = ServiceRequestService.get_request_by_id(db=db, request_id=request_id)
 
-    can_view_private = False
-    if current_user is not None:
-        try:
-            OnboardingService.ensure_marketplace_access(db, current_user)
-            can_view_private = True
-        except HTTPException:
-            can_view_private = False
+    level = ServiceRequestService.access_level(db, request_obj, current_user)
 
-    if can_view_private:
+    # Owners and admins keep the full record for every status. An awarded
+    # participant (the vendor who won the job) also keeps the full record so
+    # they can fulfil it. Quoting participants and unrelated eligible users
+    # never receive private procurement fields or award state.
+    if level in ("owner", "admin", "awarded"):
         return ServiceRequestResponse.model_validate(request_obj)
-    if request_obj.status != RequestStatus.open:
-        raise HTTPException(status_code=404, detail="Service request not found")
-    return PublicServiceRequestResponse.model_validate(request_obj)
+    if level in ("participant", "discovery"):
+        return PublicServiceRequestResponse.model_validate(request_obj)
+    raise HTTPException(status_code=404, detail="Service request not found")
 
 
 @router.put("/{request_id}", response_model=ServiceRequestResponse, summary="Update a service request")

@@ -6,6 +6,7 @@ from fastapi import HTTPException, status
 
 from app import services
 from app.models.user import User, UserRole
+from app.models.quote import Quote, QuoteStatus
 from app.models.request import ServiceRequest, UrgencyLevel, RequestStatus, RequestType
 from app.schemas.request import ServiceRequestCreate, ServiceRequestUpdate
 from app.models.service_category import ServiceCategory
@@ -110,6 +111,75 @@ class ServiceRequestService:
             )
         return request_obj
 
+    # ------------------------------------------------------------------
+    # Centralized procurement request authorization (Batch A)
+    # ------------------------------------------------------------------
+    DISCOVERABLE_STATUSES = (RequestStatus.open, RequestStatus.quoted)
+
+    @staticmethod
+    def _marketplace_eligible(db: Session, user: User | None) -> bool:
+        if user is None:
+            return False
+        if user.role == UserRole.admin:
+            return True
+        try:
+            from app.services.onboarding_service import OnboardingService
+
+            OnboardingService.ensure_marketplace_access(db, user)
+            return True
+        except HTTPException:
+            return False
+
+    @staticmethod
+    def _has_quote(db: Session, request_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+        return (
+            db.query(Quote)
+            .filter(Quote.request_id == request_id, Quote.provider_id == user_id)
+            .first()
+            is not None
+        )
+
+    @staticmethod
+    def _has_accepted_quote(db: Session, request_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+        return (
+            db.query(Quote)
+            .filter(
+                Quote.request_id == request_id,
+                Quote.provider_id == user_id,
+                Quote.status == QuoteStatus.accepted,
+            )
+            .first()
+            is not None
+        )
+
+    @staticmethod
+    def access_level(db: Session, request_obj: ServiceRequest, user: User | None) -> str:
+        """Return one of: owner, admin, awarded, participant, discovery, none."""
+        if user is None:
+            if request_obj.status in ServiceRequestService.DISCOVERABLE_STATUSES:
+                return "discovery"
+            return "none"
+
+        if request_obj.client_id == user.id and (
+            user.role == UserRole.admin or getattr(user, "is_verified", False)
+        ):
+            return "owner"
+        if user.role == UserRole.admin:
+            return "admin"
+
+        if not ServiceRequestService._marketplace_eligible(db, user):
+            if request_obj.status in ServiceRequestService.DISCOVERABLE_STATUSES:
+                return "discovery"
+            return "none"
+
+        if ServiceRequestService._has_accepted_quote(db, request_obj.id, user.id):
+            return "awarded"
+        if ServiceRequestService._has_quote(db, request_obj.id, user.id):
+            return "participant"
+        if request_obj.status in ServiceRequestService.DISCOVERABLE_STATUSES:
+            return "discovery"
+        return "none"
+
     @staticmethod
     def get_all_requests(
         db: Session,
@@ -129,10 +199,16 @@ class ServiceRequestService:
         """
         query = db.query(ServiceRequest)
 
-        # Anonymous browse is limited to OPEN requests. Awarded, completed,
-        # rejected and cancelled requests are not public procurement material.
+        # Public / discovery browse is limited to requests that are still
+        # accepting quotations (open or quoted). Awarded, completed,
+        # cancelled and other terminal requests are not public procurement
+        # material and cannot be discovered by unrelated participants.
         if public_only:
-            query = query.filter(ServiceRequest.status == RequestStatus.open)
+            query = query.filter(
+                ServiceRequest.status.in_(
+                    (RequestStatus.open, RequestStatus.quoted)
+                )
+            )
         
         # Apply filters conditionally
         # Using ilike for case-insensitive string matching
@@ -220,6 +296,20 @@ class ServiceRequestService:
                     status_code=status.HTTP_409_CONFLICT,
                     detail="An awarded request can no longer be changed",
                 )
+            # Closing is a terminal action for an eligible, unawarded request.
+            # It must not be used to cancel an awarded/completed job or to
+            # reopen or mutate a request that has already been closed.
+            if requested_status == RequestStatus.cancelled:
+                if request_obj.status not in (
+                    RequestStatus.open,
+                    RequestStatus.quoted,
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=(
+                            "Only an open or quoted request can be closed"
+                        ),
+                    )
 
         # 4. Apply updates dynamically (exclude_unset=True for partial updates)
         for key, value in update_dict.items():
